@@ -873,7 +873,7 @@ ${bodyContent}
                 </div>
 
                 {/* ─── Product Selector ─── */}
-                <div className="card" style={{ padding: 16, flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                <div className="card" style={{ padding: 16, flex: 1, minHeight: 450, display: 'flex', flexDirection: 'column' }}>
                     <div className="card-title" style={{ marginBottom: 10, fontSize: 16 }}>📦 {t('barcodes.selectProducts')} ({selected.length})</div>
                     <div className="simple-search" style={{ marginBottom: 10 }}>
                         <div className="simple-search__wrap">
