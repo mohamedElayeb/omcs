@@ -67,6 +67,7 @@ interface LabelConfig {
     namePosition: 'top' | 'bottom';
     columnsPerRow: number;
     thermalMode: boolean;
+    swapOrientation: boolean; // Swap @page W/H for printers that auto-rotate landscape
 }
 
 interface SelectedProduct {
@@ -100,6 +101,7 @@ const DEFAULT_CONFIG: LabelConfig = {
     namePosition: 'top',
     columnsPerRow: 1,
     thermalMode: true,
+    swapOrientation: false,
 };
 
 // Round UP to nearest 5 LYD
@@ -572,9 +574,14 @@ export default function BarcodesPage() {
         const printWindow = window.open('', '_blank', 'width=800,height=600');
         if (!printWindow) { toast.error('Popup blocked — allow popups for this site'); return; }
 
+
+        // If swapOrientation is on, swap page dimensions to fix printers that auto-rotate
+        const pgW = config.swapOrientation ? labelH : labelW;
+        const pgH = config.swapOrientation ? labelW : labelH;
+
         const styles = config.thermalMode ? `
   @page {
-    size: ${labelW}mm ${labelH}mm;
+    size: ${pgW}mm ${pgH}mm;
     margin: 0 !important;
     padding: 0 !important;
   }
@@ -582,14 +589,19 @@ export default function BarcodesPage() {
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+    transform: none !important;
+    -webkit-transform: none !important;
   }
   html, body {
     width: ${labelW}mm;
+    height: ${labelH}mm;
     margin: 0;
     padding: 0;
     background: #fff;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+    writing-mode: horizontal-tb !important;
+    direction: ltr !important;
   }
   body {
     font-family: Arial, Helvetica, sans-serif;
@@ -608,6 +620,8 @@ export default function BarcodesPage() {
     page-break-after: always;
     break-after: page;
     page-break-inside: avoid;
+    transform: none !important;
+    writing-mode: horizontal-tb !important;
   }
   .label-page:last-child {
     page-break-after: auto;
@@ -618,10 +632,15 @@ export default function BarcodesPage() {
     margin: 0 auto;
     max-width: 100%;
     height: auto;
+    transform: none !important;
   }
   @media print {
-    html, body { width: ${labelW}mm; margin: 0; padding: 0; }
-    .label-page { width: ${labelW}mm; height: ${labelH}mm; }
+    @page {
+      size: ${pgW}mm ${pgH}mm;
+      margin: 0 !important;
+    }
+    html, body { width: ${labelW}mm; height: ${labelH}mm; margin: 0; padding: 0; }
+    .label-page { width: ${labelW}mm; height: ${labelH}mm; transform: none !important; }
   }
 ` : `
   @page { margin: 2mm; size: auto; }
@@ -712,6 +731,15 @@ ${bodyContent}
                             }} />
                         ⚡ Thermal Printer Mode
                     </label>
+
+                    {/* Swap Orientation toggle — only visible in thermal mode */}
+                    {config.thermalMode && (
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer', marginBottom: 10, color: 'var(--text-secondary)' }}>
+                        <input type="checkbox" checked={config.swapOrientation}
+                            onChange={e => setConfig({ ...config, swapOrientation: e.target.checked })} />
+                        🔄 Swap Page Orientation <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>(if labels print sideways)</span>
+                    </label>
+                    )}
 
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
                         {LABEL_PRESETS.map((p, i) => (
