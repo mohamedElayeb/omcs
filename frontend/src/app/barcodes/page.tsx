@@ -873,14 +873,15 @@ ${bodyContent}
                 </div>
 
                 {/* ─── Product Selector ─── */}
-                <div className="card" style={{ padding: 14, flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                    <div className="card-title" style={{ marginBottom: 8 }}>📦 {t('barcodes.selectProducts')} ({selected.length})</div>
-                    <div className="simple-search" style={{ marginBottom: 8 }}>
+                <div className="card" style={{ padding: 16, flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+                    <div className="card-title" style={{ marginBottom: 10, fontSize: 16 }}>📦 {t('barcodes.selectProducts')} ({selected.length})</div>
+                    <div className="simple-search" style={{ marginBottom: 10 }}>
                         <div className="simple-search__wrap">
-                            <span className="simple-search__icon">🔍</span>
+                            <span className="simple-search__icon" style={{ fontSize: 18 }}>🔍</span>
                             <input className="simple-search__input" placeholder={t('barcodes.searchProducts')} value={search}
-                                onChange={e => setSearch(e.target.value)} />
-                            {search && <button className="simple-search__clear" onClick={() => setSearch('')} type="button">✕</button>}
+                                onChange={e => setSearch(e.target.value)}
+                                style={{ fontSize: 14, padding: '10px 12px' }} />
+                            {search && <button className="simple-search__clear" onClick={() => setSearch('')} type="button" style={{ fontSize: 18, padding: 8 }}>✕</button>}
                         </div>
                     </div>
                     <div style={{ flex: 1, overflow: 'auto' }}>
@@ -891,27 +892,28 @@ ${bodyContent}
                             const isExpanded = expandedGroups.has(product.id);
 
                             return (
-                                <div key={product.id} style={{ marginBottom: 6 }}>
+                                <div key={product.id} style={{ marginBottom: 8 }}>
                                     {/* ── Product Group Header ── */}
                                     <div style={{
-                                        display: 'flex', alignItems: 'center', gap: 8,
-                                        padding: '8px 10px', borderRadius: 8, cursor: 'pointer',
-                                        background: allSelected ? 'rgba(212,175,55,0.12)' : someSelected ? 'rgba(212,175,55,0.05)' : 'var(--bg-tertiary)',
-                                        border: allSelected ? '1px solid var(--gold)' : someSelected ? '1px solid rgba(212,175,55,0.3)' : '1px solid var(--border)',
+                                        display: 'flex', alignItems: 'center', gap: 10,
+                                        padding: '12px 14px', borderRadius: 10, cursor: 'pointer',
+                                        minHeight: 52,
+                                        background: allSelected ? 'rgba(212,175,55,0.15)' : someSelected ? 'rgba(212,175,55,0.07)' : 'var(--bg-tertiary)',
+                                        border: allSelected ? '2px solid var(--gold)' : someSelected ? '2px solid rgba(212,175,55,0.3)' : '2px solid var(--border)',
                                         transition: 'all 0.15s',
                                     }}>
                                         <input type="checkbox"
                                             checked={allSelected}
                                             ref={el => { if (el) el.indeterminate = someSelected && !allSelected; }}
                                             onChange={() => toggleAllVariants(product)}
-                                            style={{ width: 16, height: 16, accentColor: 'var(--gold)' }} />
+                                            style={{ width: 22, height: 22, accentColor: 'var(--gold)', flexShrink: 0 }} />
                                         <div style={{ flex: 1, minWidth: 0 }} onClick={() => toggleAllVariants(product)}>
-                                            <div style={{ fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            <div style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                 {product.name}
                                             </div>
-                                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
                                                 {variants.length} {variants.length === 1 ? 'variant' : 'variants'}
-                                                {someSelected && <span style={{ color: 'var(--gold)', marginInlineStart: 6 }}>✓ {selectedCount} selected</span>}
+                                                {someSelected && <span style={{ color: 'var(--gold)', marginInlineStart: 8, fontWeight: 600 }}>✓ {selectedCount} selected</span>}
                                             </div>
                                         </div>
                                         {/* Group copies input (when some selected) */}
@@ -921,43 +923,49 @@ ${bodyContent}
                                                 onChange={e => { e.stopPropagation(); updateAllCopies(product, Number(e.target.value)); }}
                                                 onClick={e => e.stopPropagation()}
                                                 style={{
-                                                    width: 42, padding: '3px 4px', fontSize: 12, textAlign: 'center',
-                                                    background: 'var(--bg-primary)', border: '1px solid var(--border)',
-                                                    borderRadius: 4, color: 'var(--gold)', fontWeight: 700,
+                                                    width: 52, padding: '6px 6px', fontSize: 14, textAlign: 'center',
+                                                    background: 'var(--bg-primary)', border: '2px solid var(--border)',
+                                                    borderRadius: 6, color: 'var(--gold)', fontWeight: 700,
                                                 }}
                                                 title="Copies for all variants" />
                                         )}
                                         <button onClick={(e) => { e.stopPropagation(); toggleGroup(product.id); }}
-                                            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)', padding: '2px 4px' }}>
+                                            style={{
+                                                background: 'var(--bg-secondary)', border: '1px solid var(--border)',
+                                                cursor: 'pointer', fontSize: 16, color: 'var(--text-muted)',
+                                                padding: '6px 10px', borderRadius: 6, minWidth: 36, minHeight: 36,
+                                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                            }}>
                                             {isExpanded ? '▲' : '▼'}
                                         </button>
                                     </div>
 
                                     {/* ── Individual Variants (expanded) ── */}
                                     {isExpanded && (
-                                        <div style={{ paddingInlineStart: 20, marginTop: 2 }}>
+                                        <div style={{ paddingInlineStart: 16, marginTop: 4 }}>
                                             {variants.map((variant: any) => {
                                                 const isSelected = selected.some(s => s.variantId === variant.id);
                                                 const sel = selected.find(s => s.variantId === variant.id);
                                                 return (
                                                     <div key={variant.id} style={{
-                                                        display: 'flex', alignItems: 'center', gap: 8,
-                                                        padding: '4px 8px', borderRadius: 6, cursor: 'pointer',
-                                                        background: isSelected ? 'rgba(212,175,55,0.08)' : 'transparent',
-                                                        borderInlineStart: isSelected ? '2px solid var(--gold)' : '2px solid transparent',
-                                                        marginBottom: 2, transition: 'all 0.15s',
+                                                        display: 'flex', alignItems: 'center', gap: 10,
+                                                        padding: '10px 12px', borderRadius: 8, cursor: 'pointer',
+                                                        minHeight: 46,
+                                                        background: isSelected ? 'rgba(212,175,55,0.1)' : 'transparent',
+                                                        borderInlineStart: isSelected ? '3px solid var(--gold)' : '3px solid transparent',
+                                                        marginBottom: 4, transition: 'all 0.15s',
                                                     }}>
                                                         <input type="checkbox" checked={isSelected}
                                                             onChange={() => toggleProduct(product, variant)}
-                                                            style={{ width: 14, height: 14, accentColor: 'var(--gold)' }} />
+                                                            style={{ width: 20, height: 20, accentColor: 'var(--gold)', flexShrink: 0 }} />
                                                         <div style={{ flex: 1, minWidth: 0 }} onClick={() => toggleProduct(product, variant)}>
-                                                            <div style={{ fontSize: 12, color: 'var(--text-primary)', fontFamily: 'monospace' }}>
+                                                            <div style={{ fontSize: 14, color: 'var(--text-primary)', fontFamily: 'monospace', lineHeight: 1.4 }}>
                                                                 {variant.sku}
                                                                 {variant.size && <span style={{ color: 'var(--gold)', fontWeight: 600 }}> • {variant.size}</span>}
                                                                 {variant.color && <span style={{ color: 'var(--text-secondary)' }}> / {variant.color}</span>}
-                                                                <span style={{ color: 'var(--text-muted)', marginInlineStart: 8 }}>
-                                                                    {fmtPrice(Number(variant.salePrice))} {t('common.lyd')}
-                                                                </span>
+                                                            </div>
+                                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
+                                                                {fmtPrice(Number(variant.salePrice))} {t('common.lyd')}
                                                             </div>
                                                         </div>
                                                         {isSelected && sel && (
@@ -965,9 +973,9 @@ ${bodyContent}
                                                                 onChange={e => updateCopies(variant.id, Number(e.target.value))}
                                                                 onClick={e => e.stopPropagation()}
                                                                 style={{
-                                                                    width: 38, padding: '2px 4px', fontSize: 11, textAlign: 'center',
-                                                                    background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
-                                                                    borderRadius: 4, color: 'var(--text-primary)',
+                                                                    width: 48, padding: '5px 6px', fontSize: 13, textAlign: 'center',
+                                                                    background: 'var(--bg-tertiary)', border: '2px solid var(--border)',
+                                                                    borderRadius: 6, color: 'var(--text-primary)', fontWeight: 600,
                                                                 }}
                                                                 title="Copies" />
                                                         )}
