@@ -16,12 +16,14 @@ export default function TransfersPage() {
     const [statusFilter, setStatusFilter] = useState('');
     const [showCreate, setShowCreate] = useState(false);
     const [transferMode, setTransferMode] = useState<'immediate' | 'standard'>('immediate');
-    const [form, setForm] = useState({ variantId: '', fromBranchId: '', toBranchId: '', quantity: 1, notes: '' });
+    const [form, setForm] = useState({ fromBranchId: '', toBranchId: '', notes: '' });
+    const [cart, setCart] = useState<{ variantId: string; quantity: number; name: string; size: string; color: string; sku: string; available: number }[]>([]);
     const [actionLoading, setActionLoading] = useState<string | null>(null);
     const [searchInv, setSearchInv] = useState('');
     const [search, setSearch] = useState('');
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo] = useState('');
+    const [submitting, setSubmitting] = useState(false);
 
     const loadData = async () => {
         if (!token) return;
@@ -51,17 +53,54 @@ export default function TransfersPage() {
     }, [form.fromBranchId]);
 
     const handleCreate = async () => {
-        if (!token) return;
-        try {
-            if (transferMode === 'immediate') {
-                await transfersApi.immediate(token, form);
-            } else {
-                await transfersApi.create(token, form);
+        if (!token || cart.length === 0) return;
+        setSubmitting(true);
+        let success = 0;
+        let failed = 0;
+        for (const item of cart) {
+            try {
+                const payload = { variantId: item.variantId, fromBranchId: form.fromBranchId, toBranchId: form.toBranchId, quantity: item.quantity, notes: form.notes };
+                if (transferMode === 'immediate') {
+                    await transfersApi.immediate(token, payload);
+                } else {
+                    await transfersApi.create(token, payload);
+                }
+                success++;
+            } catch (err: any) {
+                failed++;
+                toast.error(`${item.name} (${item.size}): ${err.message}`);
             }
+        }
+        setSubmitting(false);
+        if (success > 0) {
+            toast.success(`تم تحويل ${success} عنصر بنجاح${failed > 0 ? ` (${failed} فشل)` : ''}`);
             setShowCreate(false);
-            setForm({ variantId: '', fromBranchId: '', toBranchId: '', quantity: 1, notes: '' });
+            setForm({ fromBranchId: '', toBranchId: '', notes: '' });
+            setCart([]);
             loadData();
-        } catch (err: any) { toast.error(err.message); }
+        }
+    };
+
+    const addToCart = (inv: any) => {
+        const exists = cart.find(c => c.variantId === inv.variantId);
+        if (exists) return; // already in cart
+        setCart([...cart, {
+            variantId: inv.variantId,
+            quantity: 1,
+            name: inv.variant?.product?.name || '—',
+            size: inv.variant?.size || '—',
+            color: inv.variant?.color || '',
+            sku: inv.variant?.sku || '',
+            available: inv.quantity,
+        }]);
+    };
+
+    const removeFromCart = (variantId: string) => {
+        setCart(cart.filter(c => c.variantId !== variantId));
+    };
+
+    const updateCartQty = (variantId: string, qty: number) => {
+        setCart(cart.map(c => c.variantId === variantId ? { ...c, quantity: Math.max(1, Math.min(qty, c.available)) } : c));
     };
 
     const handleAction = async (id: string, action: 'dispatch' | 'receive' | 'cancel') => {
@@ -294,7 +333,7 @@ export default function TransfersPage() {
                             <div className="form-group">
                                 <label className="form-label">{t('transfers.fromBranch')}</label>
                                 <select className="form-input" value={form.fromBranchId}
-                                    onChange={e => setForm({ ...form, fromBranchId: e.target.value, variantId: '' })}>
+                                    onChange={e => { setForm({ ...form, fromBranchId: e.target.value }); setCart([]); }}>
                                     <option value="">{t('transfers.selectSource')}</option>
                                     {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
                                 </select>
@@ -330,103 +369,120 @@ export default function TransfersPage() {
                                         </div>
                                     </div>
                                     <div style={{
-                                        maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4,
-                                        border: '1px solid var(--border)', borderRadius: 8, padding: 6, background: 'var(--bg-primary)'
+                                        maxHeight: 300, overflowY: 'auto',
+                                        border: '1px solid #333', borderRadius: 8, padding: 6, background: '#0d0d14'
                                     }}>
                                         {filteredInventory.length === 0 && (
-                                            <div style={{ textAlign: 'center', padding: 20, color: 'var(--text-muted)', fontSize: 13 }}>
-                                                {searchInv ? 'No products match your search' : 'No inventory in this branch'}
+                                            <div style={{ textAlign: 'center', padding: 20, color: '#888', fontSize: 13 }}>
+                                                {searchInv ? 'لا توجد نتائج' : 'لا يوجد مخزون في هذا الفرع'}
                                             </div>
                                         )}
-                                        {filteredInventory.map(inv => {
-                                            const isSelected = form.variantId === inv.variantId;
-                                            const isOutOfStock = inv.quantity <= 0;
-                                            return (
-                                                <button
-                                                    key={inv.id}
-                                                    type="button"
-                                                    onClick={() => !isOutOfStock && setForm({ ...form, variantId: inv.variantId })}
-                                                    style={{
-                                                        display: 'flex', alignItems: 'center', gap: 10,
-                                                        padding: '10px 12px', borderRadius: 8, border: 'none',
-                                                        background: isSelected ? 'rgba(212,175,55,0.12)' : 'var(--bg-secondary)',
-                                                        outline: isSelected ? '2px solid var(--gold)' : '1px solid var(--border)',
-                                                        cursor: isOutOfStock ? 'not-allowed' : 'pointer',
-                                                        opacity: isOutOfStock ? 0.4 : 1,
-                                                        textAlign: 'start', width: '100%',
-                                                        transition: 'all 0.15s ease',
-                                                    }}
-                                                >
-                                                    <div style={{ flex: 1, minWidth: 0 }}>
-                                                        <div style={{ fontWeight: 600, fontSize: 13, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                            {inv.variant?.product?.name || '—'}
-                                                        </div>
-                                                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 3, flexWrap: 'wrap' }}>
-                                                            {inv.variant?.size && (
-                                                                <span className="badge" style={{ fontSize: 10, padding: '2px 6px' }}>
-                                                                    {inv.variant.size}
-                                                                </span>
-                                                            )}
-                                                            {inv.variant?.color && (
-                                                                <span className="badge" style={{ fontSize: 10, padding: '2px 6px', background: 'var(--purple-bg)', color: 'var(--purple)' }}>
-                                                                    {inv.variant.color}
-                                                                </span>
-                                                            )}
-                                                            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                                                                {inv.variant?.sku}
-                                                            </span>
-                                                        </div>
-                                                    </div>
+                                        {(() => {
+                                            const grouped: Record<string, any[]> = {};
+                                            filteredInventory.forEach(inv => {
+                                                const name = inv.variant?.product?.name || '—';
+                                                if (!grouped[name]) grouped[name] = [];
+                                                grouped[name].push(inv);
+                                            });
+                                            return Object.entries(grouped).map(([productName, variants]) => (
+                                                <div key={productName} style={{ marginBottom: 6 }}>
                                                     <div style={{
-                                                        textAlign: 'center', minWidth: 44,
-                                                        padding: '4px 8px', borderRadius: 6,
-                                                        background: inv.quantity > 5 ? 'var(--green-bg)' : inv.quantity > 0 ? 'var(--red-bg)' : 'var(--bg-tertiary)',
-                                                        color: inv.quantity > 5 ? 'var(--green)' : inv.quantity > 0 ? 'var(--red)' : 'var(--text-muted)',
-                                                        fontWeight: 700, fontSize: 14,
+                                                        padding: '6px 10px', fontWeight: 700, fontSize: 12,
+                                                        color: '#d4af37', background: '#1a1a2e', borderRadius: '6px 6px 0 0',
+                                                        borderBottom: '1px solid #333',
                                                     }}>
-                                                        {inv.quantity}
+                                                        📦 {productName}
                                                     </div>
-                                                </button>
-                                            );
-                                        })}
+                                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '8px 6px', background: '#111122', borderRadius: '0 0 6px 6px' }}>
+                                                        {variants.map(inv => {
+                                                            const isOut = inv.quantity <= 0;
+                                                            return (
+                                                                <button
+                                                                    key={inv.id}
+                                                                    type="button"
+                                                                    onClick={() => !isOut && addToCart(inv)}
+                                                                    style={{
+                                                                        display: 'inline-flex', alignItems: 'center', gap: 8,
+                                                                        padding: '7px 12px', borderRadius: 6,
+                                                                        border: cart.some(c => c.variantId === inv.variantId) ? '2px solid #d4af37' : '1px solid #333',
+                                                                        background: cart.some(c => c.variantId === inv.variantId) ? 'rgba(212,175,55,0.12)' : '#181828',
+                                                                        cursor: isOut ? 'not-allowed' : 'pointer',
+                                                                        opacity: isOut ? 0.3 : 1,
+                                                                        color: '#e0e0e0',
+                                                                        fontSize: 13,
+                                                                        fontWeight: cart.some(c => c.variantId === inv.variantId) ? 700 : 400,
+                                                                    }}
+                                                                >
+                                                                    <span>{inv.variant?.size || '—'}</span>
+                                                                    {inv.variant?.color && inv.variant.color !== '—' && (
+                                                                        <span style={{ fontSize: 11, color: '#999' }}>/ {inv.variant.color}</span>
+                                                                    )}
+                                                                    <span style={{
+                                                                        padding: '1px 6px', borderRadius: 4, fontSize: 11, fontWeight: 700,
+                                                                        background: inv.quantity > 5 ? '#0f3d0f' : inv.quantity > 0 ? '#3d0f0f' : '#222',
+                                                                        color: inv.quantity > 5 ? '#4ade80' : inv.quantity > 0 ? '#f87171' : '#666',
+                                                                    }}>{inv.quantity}</span>
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                </div>
+                                            ));
+                                        })()}
                                     </div>
-                                    {form.variantId && (
-                                        <div style={{ fontSize: 11, color: 'var(--gold)', marginTop: 4 }}>
-                                            ✓ {inventory.find(i => i.variantId === form.variantId)?.variant?.product?.name} — {inventory.find(i => i.variantId === form.variantId)?.variant?.sku}
-                                        </div>
-                                    )}
                                 </>
                             ) : (
-                                <div style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13, border: '1px dashed var(--border)', borderRadius: 8 }}>
-                                    {t('transfers.selectSource') || 'Select source branch first'}
+                                <div style={{ padding: 16, textAlign: 'center', color: '#888', fontSize: 13, border: '1px dashed #333', borderRadius: 8 }}>
+                                    اختر الفرع المصدر أولاً
                                 </div>
                             )}
                         </div>
 
-                        <div className="grid-2">
-                            <div className="form-group">
-                                <label className="form-label">{t('transfers.quantity')}</label>
-                                <input type="number" className="form-input" min={1} value={form.quantity}
-                                    onChange={e => setForm({ ...form, quantity: Number(e.target.value) })} />
-                                {form.variantId && (
-                                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                                        Available: {inventory.filter(i => i.variantId === form.variantId).reduce((s: number, i: any) => s + i.quantity, 0)}
-                                    </span>
-                                )}
+                        {/* Cart - selected items */}
+                        {cart.length > 0 && (
+                            <div style={{ marginBottom: 16 }}>
+                                <label className="form-label" style={{ marginBottom: 8 }}>📋 العناصر المختارة ({cart.length})</label>
+                                <div style={{ border: '1px solid #333', borderRadius: 8, overflow: 'hidden' }}>
+                                    {cart.map((item, idx) => (
+                                        <div key={item.variantId} style={{
+                                            display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px',
+                                            borderBottom: idx < cart.length - 1 ? '1px solid #222' : 'none',
+                                            background: '#111122',
+                                        }}>
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                                <div style={{ fontWeight: 600, fontSize: 13, color: '#e0e0e0' }}>
+                                                    {item.name} — <span style={{ color: '#d4af37' }}>{item.size}</span>
+                                                    {item.color && item.color !== '—' && <span style={{ color: '#999', fontSize: 11 }}> / {item.color}</span>}
+                                                </div>
+                                                <div style={{ fontSize: 10, color: '#666', fontFamily: 'monospace' }}>{item.sku} • متاح: {item.available}</div>
+                                            </div>
+                                            <input type="number" min={1} max={item.available} value={item.quantity}
+                                                onChange={e => updateCartQty(item.variantId, Number(e.target.value))}
+                                                style={{
+                                                    width: 60, padding: '4px 8px', borderRadius: 6,
+                                                    border: '1px solid #333', background: '#0d0d14', color: '#e0e0e0',
+                                                    textAlign: 'center', fontSize: 14, fontWeight: 700,
+                                                }} />
+                                            <button onClick={() => removeFromCart(item.variantId)}
+                                                style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 16, padding: '4px' }}>✕</button>
+                                        </div>
+                                    ))}
+                                </div>
                             </div>
-                            <div className="form-group">
-                                <label className="form-label">{t('common.notes')}</label>
-                                <input className="form-input" value={form.notes}
-                                    onChange={e => setForm({ ...form, notes: e.target.value })}
-                                    placeholder="e.g., Customer request" />
-                            </div>
+                        )}
+
+                        <div className="form-group">
+                            <label className="form-label">ملاحظات</label>
+                            <input className="form-input" value={form.notes}
+                                onChange={e => setForm({ ...form, notes: e.target.value })}
+                                placeholder="مثال: طلب عميل" />
                         </div>
                         <div style={{ display: 'flex', gap: 12, marginTop: 16 }}>
                             <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowCreate(false)}>{t('common.cancel')}</button>
                             <button className="btn btn-primary" style={{ flex: 1 }}
-                                disabled={!form.variantId || !form.fromBranchId || !form.toBranchId || form.quantity < 1}
+                                disabled={cart.length === 0 || !form.fromBranchId || !form.toBranchId || submitting}
                                 onClick={handleCreate}>
-                                {transferMode === 'immediate' ? '⚡ Transfer Now' : '📦 Create Transfer'}
+                                {submitting ? '⏳ جاري التحويل...' : `⚡ تحويل ${cart.length} عنصر`}
                             </button>
                         </div>
                     </div>

@@ -33,7 +33,7 @@ interface CartItem {
 }
 
 export default function POSPage() {
-    const { token, user, selectedBranchId } = useAuthStore();
+    const { token, user, selectedBranchId, branches, setSelectedBranch } = useAuthStore();
     const { on } = useSocket();
     const toast = useToast();
     const { t } = useTranslation();
@@ -71,7 +71,6 @@ export default function POSPage() {
     const [selectedProduct, setSelectedProduct] = useState<any>(null);
 
     // ─── Barcode Scanner ───
-    const [scannerBuffer, setScannerBuffer] = useState('');
     const [scannerActive, setScannerActive] = useState(false);
     const scannerTimeout = useRef<NodeJS.Timeout | null>(null);
     const lastKeyTime = useRef<number>(0);
@@ -87,6 +86,13 @@ export default function POSPage() {
             inventoryApi.findAll(token, branchId).then(setInventory).catch(console.error);
         }
     }, [token, branchId]);
+
+    // Auto-select first branch on POS if none selected (Owner/Manager)
+    useEffect(() => {
+        if (!branchId && branches.length > 0) {
+            setSelectedBranch(branches[0].id);
+        }
+    }, [branchId, branches]);
 
     // Network status
     useEffect(() => {
@@ -110,60 +116,41 @@ export default function POSPage() {
         return () => unsub();
     }, [on]);
 
-    // ─── Barcode Scanner Listener ───
-    // Barcode scanners act as keyboard wedge: they type characters very fast then press Enter
-    // We detect rapid sequential keystrokes (< 50ms apart) and treat them as a scan
+    // Load JsBarcode dynamically for receipt modal barcode rendering
     useEffect(() => {
-        const handleKeyDown = (e: KeyboardEvent) => {
-            // Ignore if user is typing in an input/textarea
-            const tag = (e.target as HTMLElement)?.tagName;
-            const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+        if (typeof window !== 'undefined' && !(window as any).JsBarcode) {
+            const script = document.createElement('script');
+            script.src = 'https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js';
+            script.async = true;
+            document.body.appendChild(script);
+        }
+    }, []);
 
-            const now = Date.now();
-            const timeDiff = now - lastKeyTime.current;
-            lastKeyTime.current = now;
-
-            // If Enter is pressed with buffer content, try to process the scan
-            if (e.key === 'Enter' && scannerBuffer.length >= 3) {
-                e.preventDefault();
-                e.stopPropagation();
-                processScan(scannerBuffer);
-                setScannerBuffer('');
-                setScannerActive(false);
-                if (scannerTimeout.current) clearTimeout(scannerTimeout.current);
-                return;
-            }
-
-            // Only accumulate single printable characters typed rapidly
-            if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                // If time between keystrokes is < 80ms, it's likely a scanner
-                if (timeDiff < 80 || scannerBuffer.length > 0) {
-                    if (isInput && scannerBuffer.length === 0 && timeDiff > 80) {
-                        // First character typed slowly in an input — normal typing, ignore
-                        return;
+    // Render barcode in POS receipt modal when saleResult is updated
+    useEffect(() => {
+        if (saleResult) {
+            const timer = setTimeout(() => {
+                const JsBarcode = (window as any).JsBarcode;
+                const el = document.getElementById('receipt-barcode');
+                const numericCode = saleResult.invoiceNumber || '';
+                if (el && JsBarcode && numericCode) {
+                    try {
+                        JsBarcode(el, numericCode, {
+                            format: 'CODE128',
+                            width: 2,
+                            height: 50,
+                            displayValue: false,
+                            margin: 10,
+                            background: '#ffffff'
+                        });
+                    } catch (e) {
+                        console.error('JsBarcode error in modal:', e);
                     }
-                    // If we're in an input and scanner is active, prevent default
-                    if (isInput && scannerBuffer.length > 0) {
-                        e.preventDefault();
-                    }
-                    setScannerBuffer(prev => prev + e.key);
-                    setScannerActive(true);
-                    // Reset timeout — if no more chars come in 150ms, it was probably manual typing
-                    if (scannerTimeout.current) clearTimeout(scannerTimeout.current);
-                    scannerTimeout.current = setTimeout(() => {
-                        setScannerBuffer('');
-                        setScannerActive(false);
-                    }, 150);
                 }
-            }
-        };
-
-        window.addEventListener('keydown', handleKeyDown, true);
-        return () => {
-            window.removeEventListener('keydown', handleKeyDown, true);
-            if (scannerTimeout.current) clearTimeout(scannerTimeout.current);
-        };
-    }, [scannerBuffer, products, inventory, cart]);
+            }, 100);
+            return () => clearTimeout(timer);
+        }
+    }, [saleResult]);
 
     // Process a scanned barcode value
     const processScan = useCallback((scannedValue: string) => {
@@ -201,6 +188,53 @@ export default function POSPage() {
             toast.error(`❌ ${t('pos.barcodeNotFound')}: ${code}`);
         }
     }, [products, inventory, cart, toast, t]);
+
+    // ─── Barcode Scanner Listener ───
+    // Scanner acts as keyboard wedge: types chars very fast then Enter
+    // Uses refs to avoid stale closure issues
+    const scannerBufferRef = useRef('');
+
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            // NEVER intercept if user is typing in an input/textarea/select
+            const tag = (e.target as HTMLElement)?.tagName;
+            const isInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+            if (isInput) return;
+
+            const now = Date.now();
+            const timeDiff = now - lastKeyTime.current;
+            lastKeyTime.current = now;
+
+            if (e.key === 'Enter' && scannerBufferRef.current.length >= 3) {
+                e.preventDefault();
+                e.stopPropagation();
+                processScan(scannerBufferRef.current);
+                scannerBufferRef.current = '';
+                setScannerActive(false);
+                if (scannerTimeout.current) clearTimeout(scannerTimeout.current);
+                return;
+            }
+
+            if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                if (timeDiff < 80 || scannerBufferRef.current.length > 0) {
+                    if (scannerBufferRef.current.length === 0 && timeDiff > 80) return;
+                    scannerBufferRef.current += e.key;
+                    setScannerActive(true);
+                    if (scannerTimeout.current) clearTimeout(scannerTimeout.current);
+                    scannerTimeout.current = setTimeout(() => {
+                        scannerBufferRef.current = '';
+                        setScannerActive(false);
+                    }, 200);
+                }
+            }
+        };
+
+        window.addEventListener('keydown', handleKeyDown, true);
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown, true);
+            if (scannerTimeout.current) clearTimeout(scannerTimeout.current);
+        };
+    }, [processScan]);
 
     const getStock = (variantId: string) => {
         const inv = inventory.find(i => i.variantId === variantId);
@@ -262,7 +296,8 @@ export default function POSPage() {
 
     // Checkout
     const handleCheckout = async () => {
-        if (!branchId || cart.length === 0) return;
+        if (cart.length === 0) { toast.error(t('pos.cartEmpty') || 'السلة فارغة'); return; }
+        if (!branchId) { toast.error('يجب اختيار فرع أولاً'); return; }
         if (discountExceeded && !managerOverrideBy) { setShowPinModal(true); return; }
 
         const payload: any = {
@@ -295,20 +330,27 @@ export default function POSPage() {
         }
 
         setLoading(true);
+        // Save cart snapshot for receipt before clearing
+        const cartSnapshot = [...cart];
+        const receiptDiscount = discountPercent;
+        const receiptPayment = paymentMethod;
         try {
             if (isOnline) {
                 const result = await salesApi.create(token!, payload);
-                setSaleResult(result);
+                setSaleResult({ ...result, _cartItems: cartSnapshot, _discountPercent: receiptDiscount, _paymentMethod: receiptPayment });
             } else {
                 await addToOutbox('sale', payload);
-                setSaleResult({ offline: true, total });
+                setSaleResult({ offline: true, total, _cartItems: cartSnapshot, _discountPercent: receiptDiscount, _paymentMethod: receiptPayment });
             }
             setCart([]); setDiscountPercent(0); setManagerOverrideBy(null);
             setPaymentMethod('CASH'); setSaleNotes('');
             setTransferRef(''); setTransferBank('');
             setCustomerName(''); setCustomerPhone(''); setDeliveryAddress(''); setDeliveryCity(''); setDeliveryCompany(''); setDeliveryFee(0);
             setSplitPayment(false); setSplitMethod('CARD'); setSplitAmount(0);
-        } catch (err: any) { toast.error(t('common.error') + ': ' + err.message); }
+        } catch (err: any) {
+            console.error('Sale error:', err);
+            toast.error(t('common.error') + ': ' + err.message);
+        }
         finally { setLoading(false); }
     };
 
@@ -412,7 +454,7 @@ export default function POSPage() {
                     animation: 'pulse 0.5s ease-in-out infinite',
                 }}>
                     <span style={{ fontSize: 20 }}>📡</span>
-                    {t('pos.scanning')}... <span style={{ fontFamily: 'monospace', letterSpacing: 2 }}>{scannerBuffer}</span>
+                    {t('pos.scanning')}... <span style={{ fontFamily: 'monospace', letterSpacing: 2 }}>{scannerBufferRef.current}</span>
                 </div>
             )}
 
@@ -429,11 +471,35 @@ export default function POSPage() {
                             value={search}
                             onChange={e => setSearch(e.target.value)}
                             onKeyDown={e => {
-                                if (e.key === 'Enter' && search.trim().length >= 3) {
+                                if (e.key === 'Enter' && search.trim().length >= 2) {
                                     e.preventDefault();
-                                    // Try exact barcode/SKU match and add to cart
-                                    processScan(search.trim());
-                                    setSearch('');
+                                    const q = search.trim();
+                                    // Try exact SKU match first
+                                    let found = false;
+                                    for (const p of products) {
+                                        for (const v of (p.variants || [])) {
+                                            const sku = v.sku || '';
+                                            const barcodeVal = sanitizeForBarcode(sku);
+                                            if (sku === q || sku.toUpperCase() === q.toUpperCase() ||
+                                                barcodeVal === q || barcodeVal.toUpperCase() === q.toUpperCase()) {
+                                                const stock = getStock(v.id);
+                                                if (stock > 0) {
+                                                    addToCart(p, v);
+                                                    toast.success(`✅ ${p.name} ${v.size || ''} — ${t('pos.scannedAdded')}`);
+                                                    found = true;
+                                                } else {
+                                                    toast.error(`⚠️ ${p.name} (${v.size || v.sku}) — ${t('pos.outOfStock')}`);
+                                                    found = true;
+                                                }
+                                                break;
+                                            }
+                                        }
+                                        if (found) break;
+                                    }
+                                    if (found) {
+                                        setSearch('');
+                                    }
+                                    // If not found, keep the search text — user will see filtered results
                                 }
                             }}
                             autoFocus
@@ -854,11 +920,8 @@ export default function POSPage() {
                                 <select className="form-input" value={deliveryCompany} onChange={e => setDeliveryCompany(e.target.value)}
                                     style={{ fontSize: 12, padding: '6px 10px', flex: 1 }}>
                                     <option value="">{t('pos.deliveryCompany')}</option>
+                                    <option value="DARB_AL_SABIL">درب السبيل</option>
                                     <option value="SELF_PICKUP">{t('pos.selfPickup')}</option>
-                                    <option value="SPRINT">Sprint</option>
-                                    <option value="YALLA_DELIVERY">Yalla Delivery</option>
-                                    <option value="WASIL">Wasil</option>
-                                    <option value="OTHER">{t('common.all')}</option>
                                 </select>
                                 <input className="form-input" type="number" min={0} step={1} placeholder={t('pos.deliveryFee')}
                                     value={deliveryFee || ''} onChange={e => setDeliveryFee(Number(e.target.value) || 0)}
@@ -1026,30 +1089,186 @@ export default function POSPage() {
                 </div>
             )}
 
-            {/* Sale Success Modal */}
-            {saleResult && (
+
+            {/* Sale Receipt Modal */}
+            {saleResult && (() => {
+                const rcptFmt = (n: number) => Math.round(Number(n)).toLocaleString('en-US');
+                const rcptItems = saleResult._cartItems || [];
+                const rcptSub = rcptItems.reduce((s: number, c: any) => s + (c.salePrice * c.quantity), 0);
+                const rcptItemDisc = rcptItems.reduce((s: number, c: any) => s + (c.discount || 0), 0);
+                const rcptPctDisc = rcptSub * ((saleResult._discountPercent || 0) / 100);
+                const rcptTotalDisc = rcptItemDisc + rcptPctDisc;
+                const rcptDate = (() => { const d = new Date(); return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getFullYear()).slice(-2)} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; })();
+                const rcptPayment = saleResult._paymentMethod === 'CASH' ? 'Cash' : saleResult._paymentMethod === 'CARD' ? 'Card' : saleResult._paymentMethod === 'DELIVERY' ? 'Delivery' : saleResult._paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : saleResult._paymentMethod;
+                const barcodeText = saleResult.invoiceNumber || '';
+
+                const receiptHTML = `
+<div class="receipt-container" style="direction:ltr;text-align:left;background:#fff;color:#000;padding:20px;font-family:Arial,sans-serif;font-size:13px;max-width:340px;margin:0 auto;box-sizing:border-box;">
+  <style>
+    .receipt-container * {
+      box-sizing: border-box !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    .receipt-container {
+      background: #fff !important;
+      color: #000 !important;
+    }
+    .receipt-container .logo-title {
+      font-family: 'Arial Black', Impact, sans-serif !important;
+      font-weight: 900 !important;
+      font-size: 28px !important;
+      line-height: 0.95 !important;
+      letter-spacing: -1px !important;
+      text-transform: none !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin-bottom: 4px !important;
+    }
+    .receipt-container .logo-sub {
+      font-size: 11px !important;
+      font-family: Arial, sans-serif !important;
+      font-weight: normal !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin-top: 4px !important;
+    }
+    .receipt-container .info-section {
+      font-size: 11px !important;
+      line-height: 1.5 !important;
+      font-family: Arial, sans-serif !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin: 6px 0 !important;
+    }
+    .receipt-container .dotted-line {
+      border-top: 1px dotted #000 !important;
+      margin: 8px 0 !important;
+      height: 0 !important;
+      display: block !important;
+    }
+    .receipt-container table {
+      width: 100% !important;
+      border-collapse: collapse !important;
+      margin-top: 8px !important;
+      border-bottom: 1px dotted #000 !important;
+    }
+    .receipt-container th {
+      background: transparent !important;
+      color: #000 !important;
+      font-weight: normal !important;
+      font-size: 12px !important;
+      padding: 4px 0 !important;
+      border: none !important;
+      text-transform: none !important;
+      letter-spacing: normal !important;
+      white-space: nowrap !important;
+    }
+    .receipt-container td {
+      background: transparent !important;
+      color: #000 !important;
+      font-size: 12px !important;
+      padding: 4px 0 !important;
+      border: none !important;
+      text-transform: none !important;
+    }
+    .receipt-container .totals-section {
+      text-align: right !important;
+      font-size: 12px !important;
+      line-height: 1.6 !important;
+      color: #000 !important;
+      margin-top: 6px !important;
+      font-family: Arial, sans-serif !important;
+    }
+  </style>
+  
+  <div class="logo-title">
+    <span>Outlet</span>
+    <span style="display:block;">master</span>
+  </div>
+  <p class="logo-sub">Thank you for choosing us!</p>
+  
+  <div class="dotted-line"></div>
+  
+  <div class="info-section">
+    <div>Date: ${rcptDate}</div>
+    <div>Branch: ${user?.branch?.name || ''}</div>
+    <div>Served by: ${user?.fullName || 'Cashier'}</div>
+  </div>
+  
+  <table style="width:100%;">
+    <thead>
+      <tr style="border-bottom: 1px dotted #000 !important;">
+        <th style="text-align:left !important;">Item x Qnty</th>
+        <th style="text-align:right !important; width:60px !important;">Price</th>
+        <th style="text-align:right !important; width:60px !important;">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rcptItems.map((item: any) => `
+        <tr>
+          <td style="text-align:left !important;">${item.productName}${item.size ? ' ' + item.size : ''}${item.color ? ' ' + item.color : ''} x${item.quantity}</td>
+          <td style="text-align:right !important;">${rcptFmt(item.salePrice)}</td>
+          <td style="text-align:right !important; font-weight:bold !important;">${rcptFmt(item.salePrice * item.quantity)}</td>
+        </tr>
+      `).join('')}
+    </tbody>
+  </table>
+  
+  <div class="totals-section">
+    <div>Subtotal : ${rcptFmt(rcptSub)} LYD</div>
+    <div>Discount : ${rcptTotalDisc > 0 ? rcptFmt(rcptTotalDisc) : '0'} LYD</div>
+    <div style="font-weight:bold !important;">Total : ${rcptFmt(saleResult.total || 0)} LYD</div>
+    <div>Paid by: ${rcptPayment}</div>
+  </div>
+  
+  ${barcodeText ? `
+    <div class="dotted-line"></div>
+    <div style="text-align:center !important; margin-top:12px !important;">
+      <svg id="receipt-barcode" style="margin: 0 auto !important; display: block !important;"></svg>
+      <div style="font-size:10px !important; font-family:monospace !important; margin-top:4px !important; letter-spacing:2px !important; color:#000 !important;">${barcodeText}</div>
+    </div>
+  ` : ''}
+</div>`;
+
+                return (
                 <div className="modal-overlay" onClick={() => setSaleResult(null)}>
-                    <div className="modal" onClick={e => e.stopPropagation()} style={{ textAlign: 'center' }}>
-                        <div style={{ fontSize: 48, marginBottom: 16 }}>{saleResult.offline ? '📤' : '✅'}</div>
-                        <h2>{saleResult.offline ? t('pos.saleQueued') : t('pos.saleComplete')}</h2>
-                        {saleResult.invoiceNumber && (
-                            <p style={{ color: 'var(--gold)', fontSize: 18, fontWeight: 600, marginTop: 8 }}>
-                                #{saleResult.invoiceNumber}
-                            </p>
-                        )}
-                        <p style={{ color: 'var(--text-secondary)', marginTop: 8 }}>
-                            {t('pos.totalLabel')} {fmt(saleResult.total || 0)} {t('common.lyd')}
-                        </p>
-                        {saleResult.offline && (
-                            <p style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 8 }}>
-                                {t('pos.syncWhenOnline')}
-                            </p>
-                        )}
-                        <button className="btn btn-primary" style={{ marginTop: 20 }}
-                            onClick={() => setSaleResult(null)}>{t('common.ok')}</button>
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 380, width: '100%', padding: 0, overflow: 'hidden' }}>
+                        <div id="receipt-content" dangerouslySetInnerHTML={{ __html: receiptHTML }} style={{ background: '#fff', borderRadius: 8 }} />
+                        <div style={{ display: 'flex', gap: 8, padding: '16px 20px', justifyContent: 'center' }} className="receipt-actions">
+                            <button className="btn btn-primary" style={{ flex: 1 }}
+                                onClick={() => {
+                                    const printWin = window.open('', '_blank', 'width=400,height=600');
+                                    if (!printWin) return;
+                                    printWin.document.write(`<!DOCTYPE html>
+<html dir="ltr"><head><title>Receipt</title>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"><\/script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: Arial, sans-serif; direction: ltr; text-align: left; color: #000; background: #fff; }
+  @media print { body { width: 80mm; margin: 0; } }
+</style></head><body>\n${receiptHTML}\n<script>
+  try {
+    var el = document.getElementById('receipt-barcode');
+    if (el && '${barcodeText}') {
+      JsBarcode(el, '${barcodeText}', {
+        format: 'CODE128', width: 2, height: 50,
+        displayValue: false, margin: 10, background: '#ffffff',
+      });
+    }
+  } catch(e) {}
+  setTimeout(function() { window.print(); }, 600);
+<\/script></body></html>`);
+                                    printWin.document.close();
+                                }}
+                            >🖨️ طباعة الفاتورة</button>
+                            <button className="btn btn-secondary" style={{ flex: 1 }}
+                                onClick={() => setSaleResult(null)}>✓ تم</button>
+                        </div>
                     </div>
                 </div>
-            )}
+                );
+            })()}
         </div>
     );
 }

@@ -23,8 +23,9 @@ export class InventoryService {
         const qb = this.invRepo.createQueryBuilder('i')
             .leftJoinAndSelect('i.variant', 'v')
             .leftJoinAndSelect('v.product', 'p')
-            .leftJoinAndSelect('i.branch', 'b');
-        if (branchId) qb.where('i.branchId = :bid', { bid: branchId });
+            .leftJoinAndSelect('i.branch', 'b')
+            .where('i.quantity > 0');  // Skip zero-stock for performance
+        if (branchId) qb.andWhere('i.branchId = :bid', { bid: branchId });
         return qb.orderBy('p.name', 'ASC').getMany();
     }
 
@@ -74,6 +75,7 @@ export class InventoryService {
             qb.andWhere('(LOWER(v.sku) LIKE :s OR LOWER(p.name) LIKE :s OR LOWER(p.brand) LIKE :s OR LOWER(v.size) LIKE :s OR LOWER(v.color) LIKE :s)', { s });
         }
 
+        // Only load in-stock by default (archive tab loads zero-stock separately)
         const rows = await qb.orderBy('p.name', 'ASC').addOrderBy('v.size', 'ASC').getMany();
 
         // Step 1: Consolidate batches by variant+branch
@@ -113,13 +115,13 @@ export class InventoryService {
             entry.totalBatchCost += batchCost * qty;
         }
 
-        // Step 2: Group by product+branch
         const map = new Map<string, {
             productId: string; productName: string; productNameAr: string; brand: string; imageUrl: string;
             branchId: string; branchName: string;
             totalQuantity: number; lowStockCount: number;
             costPrice: number; salePrice: number;
             inventoryValue: number; // historical cost-based valuation
+            saleValue: number; // sale-price-based valuation
             variants: { variantId: string; sku: string; size: string; color: string; quantity: number; lowStockThreshold: number; costPrice: number; salePrice: number }[];
         }>();
 
@@ -140,12 +142,14 @@ export class InventoryService {
                     costPrice: entry.costPrice,
                     salePrice: entry.salePrice,
                     inventoryValue: 0,
+                    saleValue: 0,
                     variants: [],
                 };
                 map.set(key, group);
             }
             group.totalQuantity += entry.quantity;
             group.inventoryValue += entry.totalBatchCost;
+            group.saleValue += entry.salePrice * entry.quantity;
             if (entry.quantity <= entry.lowStockThreshold) group.lowStockCount++;
             group.variants.push({
                 variantId: entry.variantId,

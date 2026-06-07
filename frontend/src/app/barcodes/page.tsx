@@ -7,7 +7,7 @@ import { useTranslation } from '../../lib/i18n';
 
 // ─── Label Presets (mm) ───
 const LABEL_PRESETS = [
-    { name: '50×25mm', w: 50, h: 25 },
+    { name: '50×30mm', w: 50, h: 30 },
     { name: '40×30mm', w: 40, h: 30 },
     { name: '60×40mm', w: 60, h: 40 },
     { name: '70×35mm', w: 70, h: 35 },
@@ -66,6 +66,7 @@ interface LabelConfig {
     barcodeXScale: number; // barcode bar width multiplier (0.5 – 3.0)
     namePosition: 'top' | 'bottom';
     columnsPerRow: number;
+    thermalMode: boolean;
 }
 
 interface SelectedProduct {
@@ -80,13 +81,13 @@ interface SelectedProduct {
 
 const DEFAULT_CONFIG: LabelConfig = {
     width: 50,
-    height: 25,
-    marginTop: 1,
-    marginBottom: 1,
-    marginLeft: 1,
-    marginRight: 1,
-    paddingX: 2,
-    paddingY: 1,
+    height: 30,
+    marginTop: 0,
+    marginBottom: 0,
+    marginLeft: 0,
+    marginRight: 0,
+    paddingX: 0,
+    paddingY: 0,
     showName: true,
     showSku: true,
     showPrice: true,
@@ -97,7 +98,8 @@ const DEFAULT_CONFIG: LabelConfig = {
     barcodeHeight: 10,
     barcodeXScale: 1.5,
     namePosition: 'top',
-    columnsPerRow: 4,
+    columnsPerRow: 1,
+    thermalMode: true,
 };
 
 // Round UP to nearest 5 LYD
@@ -154,11 +156,11 @@ export default function BarcodesPage() {
             const barcodeValue = sanitizeForBarcode(sku);
             JsBarcode(canvas, barcodeValue, {
                 format: 'CODE128',
-                width: xScale,
-                height: Math.max(heightPx, 20),
+                width: Math.max(xScale, 1.5),
+                height: Math.max(heightPx, 25),
                 displayValue: false,
-                margin: 0,
-                background: 'transparent',
+                margin: 10,  // Quiet zone — required for reliable scanning
+                background: '#ffffff',
             });
         } catch (e) {
             console.warn('Barcode error for', sku, e);
@@ -312,93 +314,208 @@ export default function BarcodesPage() {
             const jsPDF = (await import('jspdf')).default;
             const labelW = config.width;
             const labelH = config.height;
-            const cols = config.columnsPerRow;
-            const gap = 2;
 
-            const pageW = cols * labelW + (cols - 1) * gap + 4;
-            const pageH = 297;
-            const rowsPerPage = Math.floor((pageH - 4) / (labelH + gap));
+            let pdf: InstanceType<typeof jsPDF>;
 
-            const pdf = new jsPDF({
-                orientation: pageW > pageH ? 'landscape' : 'portrait',
-                unit: 'mm',
-                format: [pageW, pageH],
-            });
+            if (config.thermalMode) {
+                pdf = new jsPDF({
+                    orientation: labelW > labelH ? 'landscape' : 'portrait',
+                    unit: 'mm',
+                    format: [labelW, labelH],
+                });
 
-            let labelIdx = 0;
-            let pageNum = 0;
+                let labelIdx = 0;
+                while (labelIdx < labels.length) {
+                    if (labelIdx > 0) pdf.addPage([labelW, labelH]);
+                    const label = labels[labelIdx];
 
-            while (labelIdx < labels.length) {
-                if (pageNum > 0) pdf.addPage();
-                pageNum++;
+                    const elements: { type: string; height: number; render: (y: number) => void }[] = [];
 
-                for (let row = 0; row < rowsPerPage && labelIdx < labels.length; row++) {
-                    for (let col = 0; col < cols && labelIdx < labels.length; col++) {
-                        const label = labels[labelIdx];
-                        const x = 2 + col * (labelW + gap);
-                        const y = 2 + row * (labelH + gap);
+                    if (config.showName && config.namePosition === 'top') {
+                        const name = label.productName + (label.size ? ` ${label.size}` : '') + (label.color ? ` ${label.color}` : '');
+                        const textH = config.nameFontSize * 0.35;
+                        elements.push({
+                            type: 'name_top',
+                            height: textH,
+                            render: (y) => {
+                                pdf.setFontSize(config.nameFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                pdf.text(name, labelW / 2, y + textH * 0.8, { align: 'center', maxWidth: labelW - 4 });
+                            }
+                        });
+                    }
 
-                        pdf.setDrawColor(200);
-                        pdf.setLineWidth(0.1);
-                        pdf.rect(x, y, labelW, labelH);
+                    if (config.showBarcode) {
+                        elements.push({
+                            type: 'barcode',
+                            height: config.barcodeHeight,
+                            render: (y) => {
+                                const canvas = document.createElement('canvas');
+                                try {
+                                    const JsBarcode = (window as any).JsBarcode;
+                                    if (JsBarcode) {
+                                        const barcodeValue = sanitizeForBarcode(label.sku);
+                                        JsBarcode(canvas, barcodeValue, {
+                                            format: 'CODE128',
+                                            width: Math.max(config.barcodeXScale, 1.5),
+                                            height: mmToPx(config.barcodeHeight),
+                                            displayValue: false,
+                                            margin: 4,
+                                            background: '#ffffff',
+                                        });
+                                        const barcodeImg = canvas.toDataURL('image/png');
+                                        const barcodeW = Math.min(labelW - 4, labelW);
+                                        const barcodeX = (labelW - barcodeW) / 2;
+                                        pdf.addImage(barcodeImg, 'PNG', barcodeX, y, barcodeW, config.barcodeHeight);
+                                    }
+                                } catch (e) { /* skip */ }
+                            }
+                        });
+                    }
 
-                        const innerX = x + config.paddingX;
-                        const innerW = labelW - config.paddingX * 2;
-                        let curY = y + config.paddingY + config.marginTop;
+                    if (config.showSku) {
+                        const textH = config.skuFontSize * 0.35;
+                        elements.push({
+                            type: 'sku',
+                            height: textH,
+                            render: (y) => {
+                                pdf.setFontSize(config.skuFontSize);
+                                pdf.setFont('helvetica', 'normal');
+                                pdf.text(label.sku, labelW / 2, y + textH * 0.8, { align: 'center' });
+                            }
+                        });
+                    }
 
-                        if (config.showName && config.namePosition === 'top') {
-                            pdf.setFontSize(config.nameFontSize);
-                            pdf.setFont('helvetica', 'bold');
-                            const name = label.productName + (label.size ? ` ${label.size}` : '') + (label.color ? ` ${label.color}` : '');
-                            pdf.text(name, innerX + innerW / 2, curY + config.nameFontSize * 0.35, { align: 'center', maxWidth: innerW });
-                            curY += config.nameFontSize * 0.4 + 1;
+                    if (config.showPrice) {
+                        const textH = config.priceFontSize * 0.35;
+                        elements.push({
+                            type: 'price',
+                            height: textH,
+                            render: (y) => {
+                                pdf.setFontSize(config.priceFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                const priceStr = `${roundUp5(label.salePrice)} LYD`;
+                                pdf.text(priceStr, labelW / 2, y + textH * 0.8, { align: 'center' });
+                            }
+                        });
+                    }
+
+                    if (config.showName && config.namePosition === 'bottom') {
+                        const name = label.productName + (label.size ? ` ${label.size}` : '');
+                        const textH = config.nameFontSize * 0.35;
+                        elements.push({
+                            type: 'name_bottom',
+                            height: textH,
+                            render: (y) => {
+                                pdf.setFontSize(config.nameFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                pdf.text(name, labelW / 2, y + textH * 0.8, { align: 'center', maxWidth: labelW - 4 });
+                            }
+                        });
+                    }
+
+                    // Compute total height and gaps
+                    const gapMm = 1.0;
+                    const totalHeight = elements.reduce((sum, el) => sum + el.height, 0) + (elements.length - 1) * gapMm;
+
+                    // Center elements vertically
+                    let currentY = (labelH - totalHeight) / 2;
+                    for (const el of elements) {
+                        el.render(currentY);
+                        currentY += el.height + gapMm;
+                    }
+
+                    labelIdx++;
+                }
+            } else {
+                const cols = config.columnsPerRow;
+                const gap = 2;
+                const pageW = cols * labelW + (cols - 1) * gap + 4;
+                const pageH = 297;
+                const rowsPerPage = Math.floor((pageH - 4) / (labelH + gap));
+
+                pdf = new jsPDF({
+                    orientation: pageW > pageH ? 'landscape' : 'portrait',
+                    unit: 'mm',
+                    format: [pageW, pageH],
+                });
+
+                let labelIdx = 0;
+                let pageNum = 0;
+
+                while (labelIdx < labels.length) {
+                    if (pageNum > 0) pdf.addPage();
+                    pageNum++;
+
+                    for (let row = 0; row < rowsPerPage && labelIdx < labels.length; row++) {
+                        for (let col = 0; col < cols && labelIdx < labels.length; col++) {
+                            const label = labels[labelIdx];
+                            const x = 2 + col * (labelW + gap);
+                            const y = 2 + row * (labelH + gap);
+
+                            pdf.setDrawColor(200);
+                            pdf.setLineWidth(0.1);
+                            pdf.rect(x, y, labelW, labelH);
+
+                            const innerX = x + config.paddingX;
+                            const innerW = labelW - config.paddingX * 2;
+                            let curY = y + config.paddingY + config.marginTop;
+
+                            if (config.showName && config.namePosition === 'top') {
+                                pdf.setFontSize(config.nameFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                const name = label.productName + (label.size ? ` ${label.size}` : '') + (label.color ? ` ${label.color}` : '');
+                                pdf.text(name, innerX + innerW / 2, curY + config.nameFontSize * 0.35, { align: 'center', maxWidth: innerW });
+                                curY += config.nameFontSize * 0.4 + 1;
+                            }
+
+                            if (config.showBarcode) {
+                                const canvas = document.createElement('canvas');
+                                try {
+                                    const JsBarcode = (window as any).JsBarcode;
+                                    if (JsBarcode) {
+                                        const barcodeValue = sanitizeForBarcode(label.sku);
+                                        JsBarcode(canvas, barcodeValue, {
+                                            format: 'CODE128',
+                                            width: Math.max(config.barcodeXScale, 1.5),
+                                            height: mmToPx(config.barcodeHeight),
+                                            displayValue: false,
+                                            margin: 8,
+                                            background: '#ffffff',
+                                        });
+                                        const barcodeImg = canvas.toDataURL('image/png');
+                                        const barcodeW = Math.min(innerW - 2, innerW);
+                                        const barcodeX = innerX + (innerW - barcodeW) / 2;
+                                        pdf.addImage(barcodeImg, 'PNG', barcodeX, curY, barcodeW, config.barcodeHeight);
+                                        curY += config.barcodeHeight + 0.5;
+                                    }
+                                } catch (e) { /* skip barcode */ }
+                            }
+
+                            if (config.showSku) {
+                                pdf.setFontSize(config.skuFontSize);
+                                pdf.setFont('helvetica', 'normal');
+                                pdf.text(label.sku, innerX + innerW / 2, curY + config.skuFontSize * 0.35, { align: 'center' });
+                                curY += config.skuFontSize * 0.4 + 0.5;
+                            }
+
+                            if (config.showPrice) {
+                                pdf.setFontSize(config.priceFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                const priceStr = `${roundUp5(label.salePrice)} LYD`;
+                                pdf.text(priceStr, innerX + innerW / 2, curY + config.priceFontSize * 0.35, { align: 'center' });
+                                curY += config.priceFontSize * 0.4 + 0.5;
+                            }
+
+                            if (config.showName && config.namePosition === 'bottom') {
+                                pdf.setFontSize(config.nameFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                const name = label.productName + (label.size ? ` ${label.size}` : '');
+                                pdf.text(name, innerX + innerW / 2, y + labelH - config.paddingY - config.marginBottom, { align: 'center', maxWidth: innerW });
+                            }
+
+                            labelIdx++;
                         }
-
-                        if (config.showBarcode) {
-                            const canvas = document.createElement('canvas');
-                            try {
-                                const JsBarcode = (window as any).JsBarcode;
-                                if (JsBarcode) {
-                                    const barcodeValue = sanitizeForBarcode(label.sku);
-                                    JsBarcode(canvas, barcodeValue, {
-                                        format: 'CODE128',
-                                        width: config.barcodeXScale,
-                                        height: mmToPx(config.barcodeHeight),
-                                        displayValue: false,
-                                        margin: 0,
-                                    });
-                                    const barcodeImg = canvas.toDataURL('image/png');
-                                    const barcodeW = Math.min(innerW - 2, innerW);
-                                    const barcodeX = innerX + (innerW - barcodeW) / 2;
-                                    pdf.addImage(barcodeImg, 'PNG', barcodeX, curY, barcodeW, config.barcodeHeight);
-                                    curY += config.barcodeHeight + 0.5;
-                                }
-                            } catch (e) { /* skip barcode */ }
-                        }
-
-                        if (config.showSku) {
-                            pdf.setFontSize(config.skuFontSize);
-                            pdf.setFont('helvetica', 'normal');
-                            pdf.text(label.sku, innerX + innerW / 2, curY + config.skuFontSize * 0.35, { align: 'center' });
-                            curY += config.skuFontSize * 0.4 + 0.5;
-                        }
-
-                        if (config.showPrice) {
-                            pdf.setFontSize(config.priceFontSize);
-                            pdf.setFont('helvetica', 'bold');
-                            const priceStr = `${roundUp5(label.salePrice)} LYD`;
-                            pdf.text(priceStr, innerX + innerW / 2, curY + config.priceFontSize * 0.35, { align: 'center' });
-                            curY += config.priceFontSize * 0.4 + 0.5;
-                        }
-
-                        if (config.showName && config.namePosition === 'bottom') {
-                            pdf.setFontSize(config.nameFontSize);
-                            pdf.setFont('helvetica', 'bold');
-                            const name = label.productName + (label.size ? ` ${label.size}` : '');
-                            pdf.text(name, innerX + innerW / 2, y + labelH - config.paddingY - config.marginBottom, { align: 'center', maxWidth: innerW });
-                        }
-
-                        labelIdx++;
                     }
                 }
             }
@@ -410,13 +527,11 @@ export default function BarcodesPage() {
             setExporting(false);
         }
     };
-
     // ─── Direct Print ───
     const printDirect = () => {
         if (labels.length === 0) return;
         const labelW = config.width;
         const labelH = config.height;
-        const cols = config.columnsPerRow;
         const gap = 2;
 
         // Build label HTML
@@ -425,33 +540,90 @@ export default function BarcodesPage() {
             const barcodeValue = sanitizeForBarcode(label.sku);
             let inner = '';
 
-            if (config.showName && config.namePosition === 'top') {
+            const isTopName = config.showName && config.namePosition === 'top';
+            const isBottomName = config.showName && config.namePosition === 'bottom';
+
+            if (isTopName) {
                 const name = label.productName + (label.size ? ` ${label.size}` : '') + (label.color ? ` ${label.color}` : '');
-                inner += `<div style="font-size:${config.nameFontSize}pt;font-weight:700;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;margin-bottom:1px;">${name}</div>`;
+                inner += `<div style="font-size:${config.nameFontSize}pt;font-weight:700;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;margin-bottom:1px;line-height:1.1;color:#000;">${name}</div>`;
             }
             if (config.showBarcode) {
                 inner += `<svg class="barcode" data-value="${barcodeValue}" data-height="${mmToPx(config.barcodeHeight)}" data-width="${config.barcodeXScale}"></svg>`;
             }
             if (config.showSku) {
-                inner += `<div style="font-size:${config.skuFontSize}pt;font-family:monospace;letter-spacing:0.5px;margin-top:1px;text-align:center;">${label.sku}</div>`;
+                inner += `<div style="font-size:${config.skuFontSize}pt;font-family:monospace;letter-spacing:0.5px;margin-top:1px;text-align:center;color:#000;">${label.sku}</div>`;
             }
             if (config.showPrice) {
-                inner += `<div style="font-size:${config.priceFontSize}pt;font-weight:800;text-align:center;margin-top:1px;">${fmtPrice(label.salePrice)} LYD</div>`;
+                inner += `<div style="font-size:${config.priceFontSize}pt;font-weight:800;text-align:center;margin-top:1px;color:#000;">${fmtPrice(label.salePrice)} LYD</div>`;
             }
-            if (config.showName && config.namePosition === 'bottom') {
+            if (isBottomName) {
                 const name = label.productName + (label.size ? ` ${label.size}` : '');
-                inner += `<div style="font-size:${config.nameFontSize}pt;font-weight:700;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;margin-top:auto;">${name}</div>`;
+                const marginTopStyle = config.thermalMode ? '1px' : 'auto';
+                inner += `<div style="font-size:${config.nameFontSize}pt;font-weight:700;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;margin-top:${marginTopStyle};line-height:1.1;color:#000;">${name}</div>`;
             }
 
-            labelsHtml += `<div style="width:${labelW}mm;height:${labelH}mm;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;padding:${config.paddingY}mm ${config.paddingX}mm;box-sizing:border-box;page-break-inside:avoid;">${inner}</div>`;
+            if (config.thermalMode) {
+                labelsHtml += `<div class="label-page">${inner}</div>`;
+            } else {
+                labelsHtml += `<div style="width:${labelW}mm;height:${labelH}mm;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;overflow:hidden;padding:${config.paddingY}mm ${config.paddingX}mm;box-sizing:border-box;page-break-inside:avoid;margin-top:${config.marginTop}mm;margin-bottom:${config.marginBottom}mm;margin-left:${config.marginLeft}mm;margin-right:${config.marginRight}mm;background:#fff;border:1px dashed #bbb;">${inner}</div>`;
+            }
         }
 
         const printWindow = window.open('', '_blank', 'width=800,height=600');
         if (!printWindow) { toast.error('Popup blocked — allow popups for this site'); return; }
 
-        printWindow.document.write(`<!DOCTYPE html>
-<html><head><title>OMCS Barcode Labels</title>
-<style>
+        const styles = config.thermalMode ? `
+  @page {
+    size: ${labelW}mm ${labelH}mm;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+  html, body {
+    width: ${labelW}mm;
+    margin: 0;
+    padding: 0;
+    background: #fff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body {
+    font-family: Arial, Helvetica, sans-serif;
+    color: #000;
+  }
+  .label-page {
+    width: ${labelW}mm;
+    height: ${labelH}mm;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    box-sizing: border-box;
+    padding: ${config.paddingY}mm ${config.paddingX}mm;
+    page-break-after: always;
+    break-after: page;
+    page-break-inside: avoid;
+  }
+  .label-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .barcode {
+    display: block;
+    margin: 0 auto;
+    max-width: 100%;
+    height: auto;
+  }
+  @media print {
+    html, body { width: ${labelW}mm; margin: 0; padding: 0; }
+    .label-page { width: ${labelW}mm; height: ${labelH}mm; }
+  }
+` : `
   @page { margin: 2mm; size: auto; }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: Arial, Helvetica, sans-serif; color: #000; background: #fff; }
@@ -459,17 +631,29 @@ export default function BarcodesPage() {
     display: flex; flex-wrap: wrap; gap: ${gap}mm;
     justify-content: flex-start;
   }
-</style>
+  .barcode {
+    display: block;
+    margin: 0 auto;
+    max-width: 100%;
+    height: auto;
+  }
+`;
+
+        const bodyContent = config.thermalMode ? labelsHtml : `<div class="labels-grid">${labelsHtml}</div>`;
+
+        printWindow.document.write(`<!DOCTYPE html>
+<html><head><title>OMCS Barcode Labels</title>
+<style>${styles}</style>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"><\/script>
 </head><body>
-<div class="labels-grid">${labelsHtml}</div>
+${bodyContent}
 <script>
   document.querySelectorAll('.barcode').forEach(svg => {
     try {
       JsBarcode(svg, svg.dataset.value, {
-        format: 'CODE128', width: parseFloat(svg.dataset.width),
+        format: 'CODE128', width: Math.max(parseFloat(svg.dataset.width), 1.5),
         height: parseInt(svg.dataset.height), displayValue: false,
-        margin: 0, background: 'transparent',
+        margin: ${config.thermalMode ? 4 : 8}, background: '#ffffff',
       });
     } catch(e) {}
   });
@@ -514,6 +698,21 @@ export default function BarcodesPage() {
                 {/* ─── Label Size ─── */}
                 <div className="card" style={{ padding: 14 }}>
                     <div className="card-title" style={{ marginBottom: 8 }}>📐 Label Size</div>
+                    
+                    {/* Thermal Printer Mode Toggle */}
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer', marginBottom: 10, fontWeight: 'bold', color: 'var(--gold)' }}>
+                        <input type="checkbox" checked={config.thermalMode}
+                            onChange={e => {
+                                const active = e.target.checked;
+                                setConfig({
+                                    ...config,
+                                    thermalMode: active,
+                                    columnsPerRow: active ? 1 : 4
+                                });
+                            }} />
+                        ⚡ Thermal Printer Mode
+                    </label>
+
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
                         {LABEL_PRESETS.map((p, i) => (
                             <button key={i}
@@ -537,7 +736,9 @@ export default function BarcodesPage() {
                         <div>
                             <label className="form-label" style={{ fontSize: 10 }}>Columns</label>
                             <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
-                                value={config.columnsPerRow} onChange={e => setConfig({ ...config, columnsPerRow: Number(e.target.value) || 1 })} min={1} max={10} />
+                                value={config.thermalMode ? 1 : config.columnsPerRow}
+                                disabled={config.thermalMode}
+                                onChange={e => setConfig({ ...config, columnsPerRow: Number(e.target.value) || 1 })} min={1} max={10} />
                         </div>
                     </div>
                 </div>
@@ -788,7 +989,11 @@ export default function BarcodesPage() {
                         </div>
                     ) : (
                         <div ref={previewRef} style={{
-                            display: 'flex', flexWrap: 'wrap', gap: 6,
+                            display: 'flex',
+                            flexDirection: config.thermalMode ? 'column' : 'row',
+                            flexWrap: config.thermalMode ? 'nowrap' : 'wrap',
+                            alignItems: config.thermalMode ? 'center' : 'flex-start',
+                            gap: 6,
                             background: '#ffffff', padding: 12, borderRadius: 8,
                         }}>
                             {labels.map((label, idx) => (
@@ -802,10 +1007,10 @@ export default function BarcodesPage() {
                                     justifyContent: 'center',
                                     overflow: 'hidden',
                                     padding: `${mmToPx(config.paddingY)}px ${mmToPx(config.paddingX)}px`,
-                                    marginTop: mmToPx(config.marginTop),
-                                    marginBottom: mmToPx(config.marginBottom),
-                                    marginLeft: mmToPx(config.marginLeft),
-                                    marginRight: mmToPx(config.marginRight),
+                                    marginTop: config.thermalMode ? 0 : mmToPx(config.marginTop),
+                                    marginBottom: config.thermalMode ? 12 : mmToPx(config.marginBottom),
+                                    marginLeft: config.thermalMode ? 0 : mmToPx(config.marginLeft),
+                                    marginRight: config.thermalMode ? 0 : mmToPx(config.marginRight),
                                     background: '#fff',
                                     boxSizing: 'border-box',
                                 }}>

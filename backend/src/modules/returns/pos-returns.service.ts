@@ -9,10 +9,12 @@ import {
 } from '../../entities';
 import {
     ReturnType, ReturnStatus, RestockPolicy, RefundMethod,
-    StockMovementAction, SaleStatus, UserRole,
+    StockMovementAction, SaleStatus, UserRole, PaymentMethod,
+    DeliveryOrderStatus,
 } from '../../common/enums';
 import { User } from '../../entities';
 import { EventsGateway } from '../events/events.gateway';
+import { ActivityLogService } from '../activity-log/activity-log.service';
 import { CreatePosReturnDto } from './dto/create-pos-return.dto';
 import { UpdateReturnStatusDto } from './dto/update-return-status.dto';
 
@@ -26,6 +28,7 @@ export class PosReturnsService {
         @InjectRepository(StockLedger) private ledgerRepo: Repository<StockLedger>,
         private dataSource: DataSource,
         private events: EventsGateway,
+        private activityLog: ActivityLogService,
     ) { }
 
     // ═══════════════════════════════════════════════════════════
@@ -50,6 +53,16 @@ export class PosReturnsService {
             throw new BadRequestException('Cannot create return for a voided sale');
         }
 
+        // Block returns for DELIVERY sales until product is delivered
+        const isDelivery = sale.paymentMethod === PaymentMethod.DELIVERY;
+        const isDelivered = (sale as any).deliveryOrderStatus === DeliveryOrderStatus.DELIVERED;
+        let canReturn = true;
+        let returnBlockReason = '';
+        if (isDelivery && !isDelivered) {
+            canReturn = false;
+            returnBlockReason = 'لا يمكن الترجيع — المنتج لم يصل للعميل بعد. يجب تأكيد التسليم أولاً.';
+        }
+
         // Build preview with return availability
         const itemsPreview = sale.items.map(si => {
             const qtyReturned = Number(si.qtyReturned || 0);
@@ -63,7 +76,7 @@ export class PosReturnsService {
                 color: si.variant?.color || '',
                 qtySold,
                 qtyReturned,
-                qtyAvailableToReturn: qtySold - qtyReturned,
+                qtyAvailableToReturn: canReturn ? (qtySold - qtyReturned) : 0,
                 unitPrice: Number(si.unitPrice),
                 unitCost: Number(si.unitCost),
                 lineTotal: Number(si.lineTotal),
@@ -78,11 +91,13 @@ export class PosReturnsService {
             cashierName: sale.cashier?.fullName || '',
             status: sale.status,
             paymentMethod: sale.paymentMethod,
+            deliveryOrderStatus: (sale as any).deliveryOrderStatus || null,
             subtotal: Number(sale.subtotal),
             discountAmount: Number(sale.discountAmount),
             total: Number(sale.total),
             createdAt: sale.createdAt,
-            canReturn: true, // already guarded above: VOIDED throws
+            canReturn,
+            returnBlockReason,
             items: itemsPreview,
         };
     }
@@ -103,6 +118,11 @@ export class PosReturnsService {
         // 2) Block returns on voided sales
         if (sale.status === SaleStatus.VOIDED) {
             throw new BadRequestException('Cannot return items from a voided sale');
+        }
+
+        // 2b) Block returns on DELIVERY sales until delivered
+        if (sale.paymentMethod === PaymentMethod.DELIVERY && (sale as any).deliveryOrderStatus !== DeliveryOrderStatus.DELIVERED) {
+            throw new BadRequestException('لا يمكن الترجيع — المنتج لم يصل للعميل بعد');
         }
 
         // 3) Branch scoping
@@ -163,14 +183,15 @@ export class PosReturnsService {
 
         // 6) Execute in transaction
         return this.dataSource.transaction(async (em) => {
-            // Create return record
+            // Create return record — auto-complete (immediate processing)
             const ret = em.create(Return, {
                 returnReceiptNo: receiptNo,
                 originalSaleId: sale.id,
                 branchId: sale.branchId,
                 processedBy: user.id,
+                approvedBy: user.id,
                 type: ReturnType.POS_RETURN,
-                status: ReturnStatus.REQUESTED,
+                status: ReturnStatus.COMPLETED,
                 refundMethod: dto.refundMethod,
                 refundAmount: totalRefund,
                 reason: dto.reason || undefined,
@@ -191,6 +212,114 @@ export class PosReturnsService {
                 }));
             }
 
+            // ─── Auto-complete: process stock changes immediately ───
+            for (const ri of returnItems) {
+                // Update SaleItem.qtyReturned
+                const saleItem = sale.items.find(si => si.id === ri.saleItemId);
+                if (saleItem) {
+                    const newQtyReturned = (Number(saleItem.qtyReturned) || 0) + ri.qty;
+                    saleItem.qtyReturned = newQtyReturned;
+                    await em.save(SaleItem, saleItem);
+                }
+
+                // Get current stock
+                const allBatches = await em.find(Inventory, {
+                    where: { variantId: ri.variantId, branchId: sale.branchId },
+                });
+                const currentTotalQty = allBatches.reduce((s, b) => s + b.quantity, 0);
+
+                if (ri.restockPolicy === RestockPolicy.RESTOCK) {
+                    // Add stock back
+                    let inv = allBatches[0];
+                    if (!inv) {
+                        inv = em.create(Inventory, {
+                            variantId: ri.variantId,
+                            branchId: sale.branchId,
+                            quantity: 0,
+                        });
+                    }
+                    inv.quantity += ri.qty;
+                    await em.save(Inventory, inv);
+
+                    const newTotalQty = currentTotalQty + ri.qty;
+
+                    await em.save(StockMovement, em.create(StockMovement, {
+                        variantId: ri.variantId,
+                        branchId: sale.branchId,
+                        action: StockMovementAction.RETURN_RESTOCK,
+                        quantityChange: ri.qty,
+                        quantityAfter: newTotalQty,
+                        performedBy: user.id,
+                        referenceId: savedReturn.id,
+                        note: `POS Return ${receiptNo} — RESTOCK`,
+                    }));
+
+                    await em.save(StockLedger, em.create(StockLedger, {
+                        variantId: ri.variantId,
+                        branchId: sale.branchId,
+                        movementType: 'RETURN_RESTOCK',
+                        qtyDelta: ri.qty,
+                        qtyAfter: newTotalQty,
+                        referenceType: 'return',
+                        referenceId: savedReturn.id,
+                        unitCost: ri.unitCost,
+                        note: `POS Return ${receiptNo} from invoice ${dto.invoiceNo}. Reason: ${dto.reason || 'N/A'}`,
+                        createdBy: user.id,
+                    }));
+
+                    this.events.emitInventoryUpdated({
+                        variantId: ri.variantId,
+                        branchId: sale.branchId,
+                        quantity: newTotalQty,
+                    });
+                } else {
+                    // DAMAGED: log but don't restock
+                    await em.save(StockLedger, em.create(StockLedger, {
+                        variantId: ri.variantId,
+                        branchId: sale.branchId,
+                        movementType: 'RETURN_DAMAGED',
+                        qtyDelta: 0,
+                        qtyAfter: currentTotalQty,
+                        referenceType: 'return',
+                        referenceId: savedReturn.id,
+                        unitCost: ri.unitCost,
+                        note: `POS Return ${receiptNo} — DAMAGED. Invoice: ${dto.invoiceNo}. Reason: ${dto.reason || 'N/A'}`,
+                        createdBy: user.id,
+                    }));
+                }
+            }
+
+            // Update sale financials — decrease totals by refund amount
+            sale.subtotal = Number(sale.subtotal) - totalRefund;
+            sale.total = Number(sale.total) - totalRefund;
+            // Recalculate profit: subtract the cost of returned items
+            const returnedCost = returnItems.reduce((s, ri) => s + (ri.unitCost * ri.qty), 0);
+            sale.profit = Number(sale.profit) - (totalRefund - returnedCost);
+            // Adjust discount proportionally if needed
+            if (Number(sale.discountAmount) > 0 && Number(sale.subtotal) > 0) {
+                sale.discountAmount = Number(sale.subtotal) * (Number(sale.discountPercent) / 100);
+                sale.total = Number(sale.subtotal) - Number(sale.discountAmount);
+            }
+
+            // Update sale status
+            const allFullyReturned = sale.items.every(
+                si => (Number(si.qtyReturned) || 0) >= si.quantity
+            );
+            if (allFullyReturned) {
+                sale.status = SaleStatus.REFUNDED;
+                sale.total = 0;
+                sale.subtotal = 0;
+                sale.profit = 0;
+            } else {
+                const anyReturned = sale.items.some(
+                    si => (Number(si.qtyReturned) || 0) > 0
+                );
+                if (anyReturned && sale.status === SaleStatus.COMPLETED) {
+                    sale.status = SaleStatus.PARTIAL_RETURN;
+                }
+            }
+            await em.save(Sale, sale);
+
             // Load full result with relations
             const result = await em.findOne(Return, {
                 where: { id: savedReturn.id },
@@ -200,9 +329,35 @@ export class PosReturnsService {
                 ],
             });
 
-            // Emit event
+            // Emit events
             if (result) {
                 this.events.emitReturnCreated(result);
+                this.events.emitReturnCompleted(result);
+
+                // Log to activity log
+                const itemsSummary = returnItems.map(ri => {
+                    const variant = sale.items.find(si => si.variantId === ri.variantId)?.variant;
+                    const name = variant?.product?.name || '';
+                    const size = variant?.size || '';
+                    return `${name} ${size} x${ri.qty}`;
+                }).join(', ');
+
+                this.activityLog.log({
+                    action: 'RETURN',
+                    entityType: 'return',
+                    entityId: result.id,
+                    description: `ترجيع ${returnItems.length} عنصر — ${dto.invoiceNo} — ${totalRefund.toFixed(2)} د.ل`,
+                    details: {
+                        invoiceNo: dto.invoiceNo,
+                        receiptNo,
+                        items: itemsSummary,
+                        totalRefund,
+                        reason: dto.reason,
+                        refundMethod: dto.refundMethod,
+                    },
+                    userId: user.id,
+                    branchId: sale.branchId,
+                }).catch(e => console.error('Activity log failed:', e.message));
             }
 
             return result;
@@ -356,18 +511,31 @@ export class PosReturnsService {
                 }
             }
 
-            // 4) Optionally update sale status
+            // 4) Update sale financials and status
             if (ret.originalSaleId) {
                 const sale = await em.findOne(Sale, {
                     where: { id: ret.originalSaleId },
                     relations: ['items'],
                 });
                 if (sale) {
+                    // Decrease totals by refund amount
+                    const refundAmt = Number(ret.refundAmount || 0);
+                    sale.subtotal = Number(sale.subtotal) - refundAmt;
+                    sale.total = Number(sale.total) - refundAmt;
+                    const retCost = ret.items.reduce((s, i) => {
+                        const si = sale.items.find(x => x.id === i.saleItemId);
+                        return s + (Number(si?.unitCost || 0) * i.quantity);
+                    }, 0);
+                    sale.profit = Number(sale.profit) - (refundAmt - retCost);
+
                     const allFullyReturned = sale.items.every(
                         si => (Number(si.qtyReturned) || 0) >= si.quantity
                     );
                     if (allFullyReturned) {
                         sale.status = SaleStatus.REFUNDED;
+                        sale.total = 0;
+                        sale.subtotal = 0;
+                        sale.profit = 0;
                     } else {
                         const anyReturned = sale.items.some(
                             si => (Number(si.qtyReturned) || 0) > 0

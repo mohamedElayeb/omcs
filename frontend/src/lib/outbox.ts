@@ -38,15 +38,27 @@ async function getDB(): Promise<IDBPDatabase<OutboxDB>> {
     });
     return db;
 }
+// UUID v4 generator — works on both HTTP and HTTPS (crypto.randomUUID requires secure context)
+function uuidv4(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    // Fallback for non-secure contexts (HTTP)
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+        const r = (Math.random() * 16) | 0;
+        const v = c === 'x' ? r : (r & 0x3) | 0x8;
+        return v.toString(16);
+    });
+}
 
 export function generateIdempotencyKey(): string {
-    return crypto.randomUUID();
+    return uuidv4();
 }
 
 export async function addToOutbox(action: 'sale' | 'return', payload: any): Promise<OutboxEntry> {
     const database = await getDB();
     const entry: OutboxEntry = {
-        id: crypto.randomUUID(),
+        id: uuidv4(),
         idempotencyKey: payload.idempotencyKey || generateIdempotencyKey(),
         action,
         payload: { ...payload, idempotencyKey: payload.idempotencyKey || undefined },
@@ -91,7 +103,7 @@ export async function syncOutbox(
     let synced = 0;
     let errors = 0;
 
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname}:4000` : 'http://localhost:4000');
+    const API_URL = typeof window !== 'undefined' ? '' : (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000');
 
     for (const entry of pending) {
         try {

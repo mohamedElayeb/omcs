@@ -9,7 +9,7 @@ import { UserRole } from '../../common/enums';
 @ApiTags('Users')
 @ApiBearerAuth()
 @UseGuards(AuthGuard('jwt'), RolesGuard)
-@Roles(UserRole.OWNER)
+@Roles(UserRole.OWNER, UserRole.MANAGER)
 @Controller('api/users')
 export class UsersController {
     constructor(private service: UsersService) { }

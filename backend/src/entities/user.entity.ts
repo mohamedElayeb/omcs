@@ -44,6 +44,9 @@ export class User {
     @Column({ name: 'override_pin', length: 10, nullable: true })
     overridePin: string;
 
+    @Column({ name: 'permissions', type: 'simple-json', nullable: true })
+    permissions: string[] | null;
+
     @CreateDateColumn({ name: 'created_at' })
     createdAt: Date;
 

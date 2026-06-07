@@ -75,7 +75,8 @@
         "exchangeRate": "سعر الصرف",
         "barcodes": "الباركود",
         "returns": "ترجيع",
-        "activityLog": "سجل النشاطات"
+        "activityLog": "سجل النشاطات",
+        "users": "المستخدمين"
     },
     "login": {
         "title": "OMCS",
@@ -207,6 +208,7 @@
         "totalStock": "إجمالي المخزون",
         "lowStock": "مخزون منخفض",
         "inventoryValue": "قيمة المخزون",
+        "saleValue": "قيمة المبيعات",
         "grouped": "📦 مجمع",
         "detailed": "📋 تفصيلي",
         "lowStockOnly": "⚠️ المنخفض فقط",

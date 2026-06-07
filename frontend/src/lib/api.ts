@@ -1,4 +1,8 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+// Browser: use relative URLs (nginx proxies /api/ to backend automatically)
+// Server (SSR): use the env var or Docker internal hostname
+const API_URL = typeof window !== 'undefined'
+    ? ''
+    : (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000');
 
 interface FetchOptions extends RequestInit {
     token?: string;
@@ -115,6 +119,8 @@ export const productsApi = {
         apiFetch<any[]>(`/api/products/${productId}/images`, { token }),
     deleteProduct: (token: string, id: string) =>
         apiFetch<any>(`/api/products/${id}`, { token, method: 'DELETE' }),
+    getNextSkus: (token: string, count: number = 1) =>
+        apiFetch<{ nextSku: string; skus: string[] }>(`/api/products/next-sku?count=${count}`, { token }),
 };
 
 // Categories
@@ -188,6 +194,12 @@ export const salesApi = {
         }),
     bankTransferLogs: (token: string, saleId: string) =>
         apiFetch<any[]>(`/api/sales/${saleId}/bank-transfer-logs`, { token }),
+    // Confirm delivery (mark as delivered to customer)
+    confirmDelivery: (token: string, saleId: string, note?: string) =>
+        apiFetch<any>(`/api/sales/${saleId}/confirm-delivery`, {
+            token, method: 'PATCH',
+            body: JSON.stringify({ note }),
+        }),
 };
 
 // Returns
@@ -267,4 +279,16 @@ export const activityLogApi = {
     },
     getActionCounts: (token: string) =>
         apiFetch<any[]>('/api/activity-logs/action-counts', { token }),
+};
+
+// Users
+export const usersApi = {
+    findAll: (token: string) => apiFetch<any[]>('/api/users', { token }),
+    findOne: (token: string, id: string) => apiFetch<any>(`/api/users/${id}`, { token }),
+    create: (token: string, data: any) =>
+        apiFetch<any>('/api/users', { token, method: 'POST', body: JSON.stringify(data) }),
+    update: (token: string, id: string, data: any) =>
+        apiFetch<any>(`/api/users/${id}`, { token, method: 'PATCH', body: JSON.stringify(data) }),
+    deactivate: (token: string, id: string) =>
+        apiFetch<any>(`/api/users/${id}`, { token, method: 'DELETE' }),
 };

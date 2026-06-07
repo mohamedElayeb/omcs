@@ -58,11 +58,33 @@ export class ProductsService {
         return variant;
     }
 
+    // ── Generate next sequential numeric SKU ──
+    async getNextSkus(count: number = 1): Promise<string[]> {
+        // Find the highest numeric SKU currently in the database
+        const result = await this.variantRepo.createQueryBuilder('v')
+            .select('v.sku', 'sku')
+            .where("v.sku ~ '^[0-9]+$'")
+            .orderBy('CAST(v.sku AS INTEGER)', 'DESC')
+            .limit(1)
+            .getRawOne();
+
+        let nextNum = 1001; // Default start
+        if (result?.sku) {
+            nextNum = parseInt(result.sku, 10) + 1;
+        }
+
+        const skus: string[] = [];
+        for (let i = 0; i < count; i++) {
+            skus.push(String(nextNum + i));
+        }
+        return skus;
+    }
+
     async create(data: {
         name: string; nameAr?: string; brand?: string; categoryId?: string; imageUrl?: string;
         variants?: Partial<ProductVariant>[];
         initialStock?: { branchId: string; quantities?: Record<string, number> };
-    }) {
+    }, userId?: string) {
         const product = this.productRepo.create({
             name: data.name, nameAr: data.nameAr, brand: data.brand,
             categoryId: data.categoryId, imageUrl: data.imageUrl,
@@ -70,13 +92,22 @@ export class ProductsService {
         const saved = await this.productRepo.save(product);
 
         if (data.variants?.length) {
+            // Pre-generate numeric SKUs for variants that need them
+            const needSkuCount = data.variants.filter(v => !v.sku || !v.sku.trim()).length;
+            const autoSkus = needSkuCount > 0 ? await this.getNextSkus(needSkuCount) : [];
+            let autoSkuIdx = 0;
+
             for (const v of data.variants) {
                 const cp = Number(v.costPrice || 0);
                 const sp = roundUp5(Number(v.salePrice || 0));
                 const margin = sp && cp ? ((sp - cp) / sp) * 100 : null;
 
+                // Auto-assign numeric SKU if not provided
+                const sku = (v.sku && v.sku.trim()) ? v.sku.trim() : autoSkus[autoSkuIdx++];
+
                 const variant = await this.variantRepo.save(this.variantRepo.create({
                     ...v,
+                    sku,
                     productId: saved.id,
                     salePrice: sp as any, // Always use rounded value
                     profitMargin: margin != null ? Math.round(margin * 100) / 100 : undefined,
@@ -111,11 +142,12 @@ export class ProductsService {
             entityId: saved.id,
             description: `إنشاء منتج: ${data.name} — ${data.variants?.length || 0} متغير`,
             details: { name: data.name, brand: data.brand, variants: data.variants?.length },
+            userId,
         }).catch(e => console.error('Activity log failed:', e.message));
         return result;
     }
 
-    async update(id: string, data: Partial<Product>) {
+    async update(id: string, data: Partial<Product>, userId?: string) {
         await this.findOne(id);
         await this.productRepo.update(id, data);
         const result = await this.findOne(id);
@@ -126,6 +158,7 @@ export class ProductsService {
             entityId: id,
             description: `تعديل منتج: ${result.name}`,
             details: { changes: data },
+            userId,
         }).catch(e => console.error('Activity log failed:', e.message));
         return result;
     }
@@ -326,7 +359,7 @@ export class ProductsService {
         });
     }
 
-    async deleteProduct(productId: string) {
+    async deleteProduct(productId: string, userId?: string) {
         const product = await this.productRepo.findOne({
             where: { id: productId },
             relations: ['variants', 'images'],
@@ -340,6 +373,15 @@ export class ProductsService {
         }
         await this.variantRepo.delete({ productId });
         await this.productRepo.remove(product);
+
+        this.activityLog.log({
+            action: 'PRODUCT_DELETE',
+            entityType: 'product',
+            entityId: productId,
+            description: `حذف منتج: ${product.name}`,
+            details: { name: product.name },
+            userId,
+        }).catch(e => console.error('Activity log failed:', e.message));
 
         return { deleted: true, id: productId };
     }

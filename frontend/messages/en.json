@@ -75,7 +75,8 @@
         "exchangeRate": "Exchange Rate",
         "barcodes": "Barcodes",
         "returns": "Returns",
-        "activityLog": "Activity Log"
+        "activityLog": "Activity Log",
+        "users": "Users"
     },
     "login": {
         "title": "OMCS",
@@ -207,6 +208,7 @@
         "totalStock": "Total Stock",
         "lowStock": "Low Stock",
         "inventoryValue": "Inventory Value",
+        "saleValue": "Sale Value",
         "grouped": "📦 Grouped",
         "detailed": "📋 Detailed",
         "lowStockOnly": "⚠️ Low stock only",

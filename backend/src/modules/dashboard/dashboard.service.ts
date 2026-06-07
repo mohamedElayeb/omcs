@@ -42,7 +42,9 @@ export class DashboardService {
             this.invRepo.count({ where: { quantity: MoreThanOrEqual(0) } }),
         ]);
 
-        const sum = (arr: Sale[], key: 'total' | 'profit') => arr.reduce((s, x) => s + Number(x[key]), 0);
+        const sum = (arr: Sale[], key: 'total' | 'profit') => arr
+            .filter(x => x.status !== 'REFUNDED')
+            .reduce((s, x) => s + Number(x[key]), 0);
 
         // Count low stock at PRODUCT level (not per variant/size)
         // A product is "low stock" when the sum of ALL its variants' stock
@@ -52,17 +54,19 @@ export class DashboardService {
             .select('v.product_id', 'productId')
             .addSelect('i.branch_id', 'branchId')
             .addSelect('SUM(i.quantity)', 'totalQty')
-            .addSelect('MIN(i.low_stock_threshold)', 'threshold')
             .groupBy('v.product_id')
             .addGroupBy('i.branch_id')
-            .having('SUM(i.quantity) <= 1')
+            .having('SUM(i.quantity) > 0')
+            .andHaving('SUM(i.quantity) <= 5')
             .getRawMany();
         const lowStockItems = lowStockRaw.length;
 
+        const countActive = (arr: Sale[]) => arr.filter(x => x.status !== 'REFUNDED').length;
+
         return {
-            today: { sales: sum(todaySales, 'total'), profit: sum(todaySales, 'profit'), count: todaySales.length },
-            week: { sales: sum(weekSales, 'total'), profit: sum(weekSales, 'profit'), count: weekSales.length },
-            month: { sales: sum(monthSales, 'total'), profit: sum(monthSales, 'profit'), count: monthSales.length },
+            today: { sales: sum(todaySales, 'total'), profit: sum(todaySales, 'profit'), count: countActive(todaySales) },
+            week: { sales: sum(weekSales, 'total'), profit: sum(weekSales, 'profit'), count: countActive(weekSales) },
+            month: { sales: sum(monthSales, 'total'), profit: sum(monthSales, 'profit'), count: countActive(monthSales) },
             inventory: {
                 totalItems: Number(inventory?.totalItems || 0),
                 totalValue: Number(inventory?.totalValue || 0),  // = quantity × costLydAtPurchase
@@ -82,6 +86,7 @@ export class DashboardService {
             trend[d.toISOString().slice(0, 10)] = { sales: 0, profit: 0 };
         }
         for (const s of sales) {
+            if (s.status === 'REFUNDED') continue;
             const key = new Date(s.createdAt).toISOString().slice(0, 10);
             if (trend[key]) {
                 trend[key].sales += Number(s.total);
@@ -117,11 +122,12 @@ export class DashboardService {
             const sales = await this.saleRepo.find({
                 where: { branchId: b.id, createdAt: MoreThanOrEqual(monthStart) },
             });
+            const activeSales = sales.filter(x => x.status !== 'REFUNDED');
             result.push({
                 branchId: b.id, branchName: b.name, branchNameEn: b.nameEn,
-                totalSales: sales.reduce((s, x) => s + Number(x.total), 0),
-                totalProfit: sales.reduce((s, x) => s + Number(x.profit), 0),
-                transactionCount: sales.length,
+                totalSales: activeSales.reduce((s, x) => s + Number(x.total), 0),
+                totalProfit: activeSales.reduce((s, x) => s + Number(x.profit), 0),
+                transactionCount: activeSales.length,
             });
         }
         return result;

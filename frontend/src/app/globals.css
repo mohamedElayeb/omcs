@@ -1564,6 +1564,12 @@ tbody tr:last-child td {
     background: #fff;
     color: #000;
   }
+
+  table, thead, tbody, tr, th, td {
+    background: transparent !important;
+    color: #000 !important;
+    border-color: #aaa !important;
+  }
 }
 
 /* ════════════════════════════════════════════════

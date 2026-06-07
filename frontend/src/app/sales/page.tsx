@@ -92,43 +92,193 @@ export default function SalesPage() {
         setShowLogs(saleId);
     };
 
+    // ─── Confirm Delivery (mark as delivered to customer) ───
+    const handleConfirmDelivery = async (saleId: string) => {
+        if (!token) return;
+        if (!confirm('هل تريد تأكيد وصول المنتج للعميل؟')) return;
+        try {
+            await salesApi.confirmDelivery(token, saleId, deliveryNote);
+            toast.success('تم تأكيد التسليم ✅');
+            setDeliveryModal(null);
+            setDeliveryNote('');
+            loadSales();
+        } catch (err: any) { toast.error(err.message); }
+    };
+
     const printReceipt = (sale: any) => {
         const w = window.open('', '_blank', 'width=400,height=700');
         if (!w) return;
-        // Customer receipt: NO cost, NO profit, NO USD rates, NO purchase info
-        const items = (sale.items || []).map((i: any) => {
+
+        const rcptFmt = (n: any) => Math.round(Number(n || 0)).toLocaleString('en-US');
+        const itemsHTML = (sale.items || []).map((i: any) => {
             const v = i.variant;
             const desc = (v?.product?.name || '') + (v?.size ? ` ${v.size}` : '') + (v?.color ? ` ${v.color}` : '');
-            return `<tr><td>${desc}</td><td style="text-align:center">${i.quantity}</td><td style="text-align:right">${fmt(i.unitPrice)}</td><td style="text-align:right">${fmt(i.lineTotal)}</td></tr>`;
+            return `<tr>
+                <td style="text-align:left !important;">${desc} x${i.quantity}</td>
+                <td style="text-align:right !important;">${rcptFmt(i.unitPrice)}</td>
+                <td style="text-align:right !important; font-weight:bold !important;">${rcptFmt(i.lineTotal)}</td>
+            </tr>`;
         }).join('');
-        w.document.write(`<html><head><title>Receipt ${sale.invoiceNumber}</title>
-      <style>body{font-family:monospace;font-size:12px;padding:10px;max-width:420px;margin:0 auto}
-      table{width:100%;border-collapse:collapse}td,th{padding:4px;text-align:left;border-bottom:1px dashed #ccc}
-      th:nth-child(2),th:nth-child(3),th:nth-child(4){text-align:right}
-      .center{text-align:center}.bold{font-weight:bold}.line{border-top:1px dashed #000;margin:8px 0}
-      @media print{button{display:none}}</style></head><body>
-      <div class="center"><h2>Outlet Master</h2><p>${sale.branch?.name || ''}</p></div>
-      <div class="line"></div>
-      <p>Invoice: <span class="bold">${sale.invoiceNumber}</span></p>
-      <p>Date: ${new Date(sale.createdAt).toLocaleString()}</p>
-      <p>Cashier: ${sale.cashier?.fullName || ''}</p>
-      <p>Payment: ${sale.paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : sale.paymentMethod}</p>
-      <div class="line"></div>
-      <table><tr><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr>${items}</table>
-      <div class="line"></div>
-      <p>Subtotal: ${fmt(sale.subtotal)} LYD</p>
-      ${Number(sale.discountAmount) > 0 ? `<p>Discount: -${fmt(sale.discountAmount)} LYD (${sale.discountPercent}%)</p>` : ''}
-      <p class="bold" style="font-size:16px">Total: ${fmt(sale.total)} LYD</p>
-      ${sale.paymentMethod === 'DELIVERY' ? `<p>Delivery Status: ${sale.deliveryPaidStatus || 'N/A'}</p>` : ''}
-      ${sale.paymentMethod === 'BANK_TRANSFER' ? `<p>Transfer Status: ${sale.transferPaymentStatus || 'PENDING'}</p>` : ''}
-      ${sale.customerName ? `<p>Customer: ${sale.customerName} ${sale.customerPhone ? `(${sale.customerPhone})` : ''}</p>` : ''}
-      ${sale.deliveryAddress ? `<p>Address: ${sale.deliveryCity ? sale.deliveryCity + ', ' : ''}${sale.deliveryAddress}</p>` : ''}
-      ${sale.notes ? `<p>Notes: ${sale.notes}</p>` : ''}
-      <div class="line"></div>
-      <p class="center">Thank you for your purchase!</p>
-      <p class="center" style="font-size:10px;color:#999;margin-top:4px">شكرا لزيارتكم</p>
-      <button onclick="window.print()" style="width:100%;padding:8px;margin-top:10px;cursor:pointer">🖨️ Print</button>
-      </body></html>`);
+
+        const saleDate = new Date(sale.createdAt);
+        const dateStr = `${String(saleDate.getDate()).padStart(2,'0')}/${String(saleDate.getMonth()+1).padStart(2,'0')}/${String(saleDate.getFullYear()).slice(-2)} ${String(saleDate.getHours()).padStart(2,'0')}:${String(saleDate.getMinutes()).padStart(2,'0')}`;
+        const subtotal = Number(sale.subtotal) || 0;
+        const discountAmount = Number(sale.discountAmount) || 0;
+        const total = Number(sale.total) || 0;
+        const paymentLabel = sale.paymentMethod === 'CASH' ? 'Cash' : sale.paymentMethod === 'CARD' ? 'Card' : sale.paymentMethod === 'DELIVERY' ? 'Delivery' : sale.paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : sale.paymentMethod;
+        const barcodeText = sale.invoiceNumber || '';
+
+        const receiptHTML = `
+<div class="receipt-container" style="direction:ltr;text-align:left;background:#fff;color:#000;padding:20px;font-family:Arial,sans-serif;font-size:13px;max-width:340px;margin:0 auto;box-sizing:border-box;">
+  <style>
+    .receipt-container * {
+      box-sizing: border-box !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    .receipt-container {
+      background: #fff !important;
+      color: #000 !important;
+    }
+    .receipt-container .logo-title {
+      font-family: 'Arial Black', Impact, sans-serif !important;
+      font-weight: 900 !important;
+      font-size: 28px !important;
+      line-height: 0.95 !important;
+      letter-spacing: -1px !important;
+      text-transform: none !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin-bottom: 4px !important;
+    }
+    .receipt-container .logo-sub {
+      font-size: 11px !important;
+      font-family: Arial, sans-serif !important;
+      font-weight: normal !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin-top: 4px !important;
+    }
+    .receipt-container .info-section {
+      font-size: 11px !important;
+      line-height: 1.5 !important;
+      font-family: Arial, sans-serif !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin: 6px 0 !important;
+    }
+    .receipt-container .dotted-line {
+      border-top: 1px dotted #000 !important;
+      margin: 8px 0 !important;
+      height: 0 !important;
+      display: block !important;
+    }
+    .receipt-container table {
+      width: 100% !important;
+      border-collapse: collapse !important;
+      margin-top: 8px !important;
+      border-bottom: 1px dotted #000 !important;
+    }
+    .receipt-container th {
+      background: transparent !important;
+      color: #000 !important;
+      font-weight: normal !important;
+      font-size: 12px !important;
+      padding: 4px 0 !important;
+      border: none !important;
+      text-transform: none !important;
+      letter-spacing: normal !important;
+      white-space: nowrap !important;
+    }
+    .receipt-container td {
+      background: transparent !important;
+      color: #000 !important;
+      font-size: 12px !important;
+      padding: 4px 0 !important;
+      border: none !important;
+      text-transform: none !important;
+    }
+    .receipt-container .totals-section {
+      text-align: right !important;
+      font-size: 12px !important;
+      line-height: 1.6 !important;
+      color: #000 !important;
+      margin-top: 6px !important;
+      font-family: Arial, sans-serif !important;
+    }
+  </style>
+  
+  <div class="logo-title">
+    <span>Outlet</span>
+    <span style="display:block;">master</span>
+  </div>
+  <p class="logo-sub">Thank you for choosing us!</p>
+  
+  <div class="dotted-line"></div>
+  
+  <div class="info-section">
+    <div>Date: ${dateStr}</div>
+    <div>Branch: ${sale.branch?.name || ''}</div>
+    <div>Served by: ${sale.cashier?.fullName || 'Cashier'}</div>
+  </div>
+  
+  <table style="width:100%;">
+    <thead>
+      <tr style="border-bottom: 1px dotted #000 !important;">
+        <th style="text-align:left !important;">Item x Qnty</th>
+        <th style="text-align:right !important; width:60px !important;">Price</th>
+        <th style="text-align:right !important; width:60px !important;">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${itemsHTML}
+    </tbody>
+  </table>
+  
+  <div class="totals-section">
+    <div>Subtotal : ${rcptFmt(subtotal)} LYD</div>
+    <div>Discount : ${discountAmount > 0 ? rcptFmt(discountAmount) : '0'} LYD</div>
+    <div style="font-weight:bold !important;">Total : ${rcptFmt(total)} LYD</div>
+    <div>Paid by: ${paymentLabel}</div>
+  </div>
+  
+  ${sale.customerName ? `
+    <div class="dotted-line"></div>
+    <div style="margin-top:8px !important; font-size:11px !important; color:#000 !important; line-height:1.4 !important; font-family:Arial,sans-serif !important;">
+      <div>Customer: ${sale.customerName}${sale.customerPhone ? ' (' + sale.customerPhone + ')' : ''}</div>
+      ${sale.deliveryAddress ? '<div>Address: ' + (sale.deliveryCity ? sale.deliveryCity + ', ' : '') + sale.deliveryAddress + '</div>' : ''}
+    </div>
+  ` : ''}
+
+  ${barcodeText ? `
+    <div class="dotted-line"></div>
+    <div style="text-align:center !important; margin-top:12px !important;">
+      <svg id="receipt-barcode" style="margin: 0 auto !important; display: block !important;"></svg>
+      <div style="font-size:10px !important; font-family:monospace !important; margin-top:4px !important; letter-spacing:2px !important; color:#000 !important;">${barcodeText}</div>
+    </div>
+  ` : ''}
+</div>`;
+
+        w.document.write(`<!DOCTYPE html>
+<html dir="ltr"><head><title>Receipt ${sale.invoiceNumber}</title>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"><\/script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: Arial, sans-serif; direction: ltr; text-align: left; color: #000; background: #fff; }
+  @media print { body { width: 80mm; margin: 0; } }
+</style></head><body>\n${receiptHTML}\n<script>
+  try {
+    var el = document.getElementById('receipt-barcode');
+    if (el && '${barcodeText}') {
+      JsBarcode(el, '${barcodeText}', {
+        format: 'CODE128', width: 2, height: 50,
+        displayValue: false, margin: 10, background: '#ffffff',
+      });
+    }
+  } catch(e) {}
+  setTimeout(function() { window.print(); }, 600);
+<\/script>
+</body></html>`);
         w.document.close();
     };
 
@@ -239,8 +389,9 @@ export default function SalesPage() {
                 <select className="branch-selector" value={filter.status} onChange={e => setFilter({ ...filter, status: e.target.value })}>
                     <option value="">{t('sales.allStatuses')}</option>
                     <option value="COMPLETED">{t('sales.statusCompleted')}</option>
-                    <option value="PARTIAL_RETURN">{t('sales.statusRefunded')}</option>
+                    <option value="PARTIAL_RETURN">ترجيع جزئي</option>
                     <option value="REFUNDED">{t('sales.statusRefunded')}</option>
+                    <option value="VOIDED">ملغي</option>
                 </select>
                 {/* Date Range (Feature F) */}
                 <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -311,7 +462,7 @@ export default function SalesPage() {
                                                         disabled={accountingLoading}
                                                         style={{ background: 'rgba(212,175,55,0.15)', borderColor: 'var(--gold)' }}>📊</button>
                                                 )}
-                                                {sale.status !== 'VOIDED' && canManage && (
+                                                {sale.status !== 'VOIDED' && sale.status !== 'REFUNDED' && (
                                                     <button className="btn btn-secondary btn-sm" onClick={() => router.push(`/returns?invoice=${encodeURIComponent(sale.invoiceNumber)}`)} title={t('sales.processReturn')}
                                                         style={{ background: 'rgba(155,89,182,0.15)', borderColor: '#9b59b6', color: '#9b59b6' }}>↩️</button>
                                                 )}
@@ -480,6 +631,11 @@ export default function SalesPage() {
                         </div>
                         <div style={{ marginBottom: 16 }}>
                             {t('sales.currentStatus')} {deliveryBadge(deliveryModal.deliveryPaidStatus)}
+                            <span style={{ marginInlineStart: 12 }}>
+                                حالة التسليم: {deliveryModal.deliveryOrderStatus === 'DELIVERED'
+                                    ? <span className="badge badge-green">✅ تم التسليم</span>
+                                    : <span className="badge badge-gold">⏳ لم يُسلّم بعد</span>}
+                            </span>
                         </div>
                         {deliveryModal.customerName && (
                             <div style={{ marginBottom: 12, padding: 10, background: 'var(--bg-tertiary)', borderRadius: 8, fontSize: 13 }}>
@@ -493,8 +649,12 @@ export default function SalesPage() {
                             <input className="form-input" value={deliveryNote} onChange={e => setDeliveryNote(e.target.value)}
                                 placeholder={t('sales.notePlaceholderDelivery')} />
                         </div>
-                        <div style={{ display: 'flex', gap: 12, marginTop: 16 }}>
+                        <div style={{ display: 'flex', gap: 12, marginTop: 16, flexWrap: 'wrap' }}>
                             <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setDeliveryModal(null)}>{t('common.cancel')}</button>
+                            {deliveryModal.deliveryOrderStatus !== 'DELIVERED' && (
+                                <button className="btn" style={{ flex: 1, background: '#10b981', color: '#fff', fontWeight: 700 }}
+                                    onClick={() => handleConfirmDelivery(deliveryModal.id)}>✅ تأكيد التسليم</button>
+                            )}
                             {deliveryModal.deliveryPaidStatus !== 'PAID' && (
                                 <button className="btn btn-primary" style={{ flex: 1 }}
                                     onClick={() => handleDeliveryStatus(deliveryModal.id, 'PAID')}>{t('sales.markAsPaid')}</button>

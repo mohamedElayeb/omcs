@@ -39,16 +39,24 @@ export class ProductsController {
     @Get('products/:id')
     findOne(@Param('id') id: string) { return this.service.findOne(id); }
 
+    @Get('products/next-sku')
+    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    async getNextSku(@Query('count') count?: string) {
+        const n = Math.min(Math.max(1, parseInt(count || '1', 10) || 1), 200);
+        const skus = await this.service.getNextSkus(n);
+        return { nextSku: skus[0], skus };
+    }
+
     @Get('products/sku/:sku')
     findBySku(@Param('sku') sku: string) { return this.service.findBySku(sku); }
 
     @Post('products')
     @Roles(UserRole.OWNER, UserRole.MANAGER)
-    create(@Body() data: any) { return this.service.create(data); }
+    create(@Body() data: any, @CurrentUser() user: any) { return this.service.create(data, user?.id); }
 
     @Patch('products/:id')
     @Roles(UserRole.OWNER, UserRole.MANAGER)
-    update(@Param('id') id: string, @Body() data: any) { return this.service.update(id, data); }
+    update(@Param('id') id: string, @Body() data: any, @CurrentUser() user: any) { return this.service.update(id, data, user?.id); }
 
     // ── Image Upload ──
     @Post('products/upload-image')
@@ -127,7 +135,12 @@ export class ProductsController {
     // Variants
     @Post('products/:productId/variants')
     @Roles(UserRole.OWNER, UserRole.MANAGER)
-    addVariant(@Param('productId') productId: string, @Body() data: any) {
+    async addVariant(@Param('productId') productId: string, @Body() data: any) {
+        // Auto-assign numeric SKU if not provided
+        if (!data.sku || !data.sku.trim()) {
+            const [sku] = await this.service.getNextSkus(1);
+            data.sku = sku;
+        }
         return this.service.addVariant(productId, data);
     }
 
@@ -158,8 +171,8 @@ export class ProductsController {
 
     @Delete('products/:id')
     @Roles(UserRole.OWNER)
-    deleteProduct(@Param('id') id: string) {
-        return this.service.deleteProduct(id);
+    deleteProduct(@Param('id') id: string, @CurrentUser() user: any) {
+        return this.service.deleteProduct(id, user?.id);
     }
 
     @Delete('variants/:variantId')

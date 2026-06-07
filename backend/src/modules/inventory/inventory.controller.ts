@@ -57,15 +57,15 @@ export class InventoryController {
 
     // ─── Transfers ───
     @Get('transfers')
-    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.CASHIER)
     findAllTransfers(@Query() query: any) { return this.service.findAllTransfers(query); }
 
     @Get('transfers/:id')
-    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.CASHIER)
     findTransfer(@Param('id') id: string) { return this.service.findTransfer(id); }
 
     @Post('transfers')
-    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.CASHIER)
     initiateTransfer(@Body() data: any, @CurrentUser() user: User) {
         return this.service.initiateTransfer(
             data.variantId, data.fromBranchId, data.toBranchId, data.quantity, user.id, data.notes,
@@ -97,7 +97,7 @@ export class InventoryController {
 
     // ─── Immediate Transfer (Feature D — default for this business) ───
     @Post('transfers/immediate')
-    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.CASHIER)
     immediateTransfer(@Body() data: any, @CurrentUser() user: User) {
         return this.service.immediateTransfer(
             data.variantId, data.fromBranchId, data.toBranchId,

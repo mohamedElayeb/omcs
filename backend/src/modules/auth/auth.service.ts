@@ -32,6 +32,7 @@ export class AuthService {
                 fullName: user.fullName,
                 role: user.role,
                 branch: user.branch,
+                permissions: user.permissions || null,
                 maxDiscountPercent: user.maxDiscountPercent,
                 maxDiscountValue: user.maxDiscountValue,
             },

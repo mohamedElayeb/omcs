@@ -82,6 +82,7 @@ export enum TransferPaymentStatus {
 
 export enum DeliveryCompany {
     SELF_PICKUP = 'SELF_PICKUP',
+    DARB_AL_SABIL = 'DARB_AL_SABIL',
     SPRINT = 'SPRINT',
     YALLA_DELIVERY = 'YALLA_DELIVERY',
     WASIL = 'WASIL',

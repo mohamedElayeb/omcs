@@ -463,6 +463,23 @@ export default function ReturnsPage() {
                                     </div>
                                 </div>
 
+                                {/* Delivery return block warning */}
+                                {preview.canReturn === false && (
+                                    <div style={{
+                                        background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)',
+                                        borderRadius: 8, padding: '12px 16px', marginBottom: 16,
+                                        display: 'flex', alignItems: 'center', gap: 10,
+                                    }}>
+                                        <span style={{ fontSize: 22 }}>🚫</span>
+                                        <div>
+                                            <div style={{ fontWeight: 700, color: '#ef4444', fontSize: 13 }}>لا يمكن الترجيع</div>
+                                            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                                {preview.returnBlockReason || 'المنتج لم يصل للعميل بعد. يجب تأكيد التسليم أولاً من صفحة المبيعات.'}
+                                            </div>
+                                        </div>
+                                    </div>
+                                )}
+
                                 {/* Step 3: Select Items */}
                                 <div style={{ marginBottom: 16 }}>
                                     <label className="form-label">{t('returns.selectItemsToReturn')}</label>
@@ -610,7 +627,7 @@ export default function ReturnsPage() {
                                     <button
                                         className="btn btn-primary" style={{ flex: 2 }}
                                         onClick={submitReturn}
-                                        disabled={submitting || Object.keys(selectedItems).length === 0}
+                                        disabled={submitting || Object.keys(selectedItems).length === 0 || preview?.canReturn === false}
                                     >
                                         {submitting ? t('returns.processing') : `${t('returns.submitReturnBtn')} (-${fmt(calculateRefundTotal())} ${t('common.lyd')})`}
                                     </button>

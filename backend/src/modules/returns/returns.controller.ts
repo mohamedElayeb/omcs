@@ -86,7 +86,7 @@ export class ReturnsController {
      * GET /api/returns/pos?branchId=&status=&dateFrom=&dateTo=
      */
     @Get('pos')
-    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.CASHIER)
     findAllPosReturns(
         @Query() query: { branchId?: string; status?: string; dateFrom?: string; dateTo?: string },
         @CurrentUser() user: User,

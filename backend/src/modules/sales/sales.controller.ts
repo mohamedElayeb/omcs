@@ -22,7 +22,7 @@ export class SalesController {
     }
 
     @Get()
-    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.VIEWER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.CASHIER, UserRole.VIEWER)
     async findAll(@Query() query: any, @CurrentUser() user: User) {
         const result = await this.service.findAll(query);
         // Strip cost/profit fields for non-OWNER roles
@@ -48,7 +48,7 @@ export class SalesController {
     }
 
     @Get('daily-summary')
-    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER, UserRole.CASHIER)
     dailySummary(@Query('branchId') branchId: string, @Query('date') date: string) {
         return this.service.getDailySummary(branchId, date);
     }
@@ -100,5 +100,16 @@ export class SalesController {
     @Roles(UserRole.OWNER, UserRole.MANAGER)
     getDeliveryLogs(@Param('id') id: string) {
         return this.service.getDeliveryLogs(id);
+    }
+
+    // ─── Confirm Delivery (mark product as delivered to customer) ───
+    @Patch(':id/confirm-delivery')
+    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    confirmDelivery(
+        @Param('id') id: string,
+        @Body() data: { note?: string },
+        @CurrentUser() user: User,
+    ) {
+        return this.service.confirmDeliveryOrder(id, user.id, data.note);
     }
 }

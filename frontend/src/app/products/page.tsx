@@ -374,34 +374,18 @@ export default function ProductsPage() {
         setPickedSizes(new Set()); // clear after generating
     };
 
-    const autoGenerateSkus = () => {
-        // Helper: strip non-ASCII, keep only A-Z, 0-9
-        const asciiOnly = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
-
-        // Helper: generate a short numeric hash from a string (for Arabic names)
-        const shortHash = (s: string) => {
-            let h = 0;
-            for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-            return Math.abs(h % 10000).toString().padStart(3, '0');
-        };
-
-        const brand = newProduct.brand || 'OM';
-        const brandCode = asciiOnly(brand).substring(0, 3) || shortHash(brand).substring(0, 3);
-
-        // For product name: try ASCII first, fall back to numeric hash
-        const rawProdCode = asciiOnly(newProduct.name);
-        const prodCode = rawProdCode.length >= 2
-            ? rawProdCode.substring(0, 4)
-            : shortHash(newProduct.name);
-
-        setVariants(prev => prev.map((v, idx) => {
-            const colorCode = v.color ? (asciiOnly(v.color).substring(0, 3) || shortHash(v.color).substring(0, 3)) : '';
-            const sizePart = asciiOnly(v.size) || v.size.replace(/[^0-9]/g, '') || String(idx);
-            const sku = colorCode
-                ? `OM-${brandCode}-${prodCode}-${sizePart}-${colorCode}`
-                : `OM-${brandCode}-${prodCode}-${sizePart}`;
-            return { ...v, sku };
-        }));
+    const autoGenerateSkus = async () => {
+        if (!token || variants.length === 0) return;
+        try {
+            const { skus } = await productsApi.getNextSkus(token, variants.length);
+            setVariants(prev => prev.map((v, idx) => ({
+                ...v,
+                sku: skus[idx] || String(parseInt(skus[skus.length - 1], 10) + idx - skus.length + 1),
+            })));
+            toast.success('SKUs generated');
+        } catch (err) {
+            toast.error('Failed to generate SKUs');
+        }
     };
 
     const applyCostToAll = () => { if (bulkCost) setVariants(prev => prev.map(v => ({ ...v, costPrice: bulkCost }))); };

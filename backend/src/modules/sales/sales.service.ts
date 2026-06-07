@@ -2,7 +2,7 @@ import { Injectable, BadRequestException, ConflictException, NotFoundException, 
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, Between } from 'typeorm';
 import { Sale, SaleItem, Inventory, StockMovement, ProductVariant, DeliveryLog, SystemSetting, BankTransferLog, StockLedger } from '../../entities';
-import { StockMovementAction, PaymentMethod, SaleStatus, DeliveryPaidStatus, TransferPaymentStatus } from '../../common/enums';
+import { StockMovementAction, PaymentMethod, SaleStatus, DeliveryPaidStatus, TransferPaymentStatus, DeliveryOrderStatus } from '../../common/enums';
 import { User } from '../../entities';
 import { EventsGateway } from '../events/events.gateway';
 import { ActivityLogService } from '../activity-log/activity-log.service';
@@ -196,10 +196,18 @@ export class SalesService {
             const total = subtotal - discountAmount;
             const profit = totalProfit - (totalProfit * (discountPercent / 100));
 
-            // Generate invoice number
+            // Generate invoice number (globally unique — not per-branch)
             const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-            const count = await em.count(Sale, { where: { branchId: dto.branchId } });
-            const invoiceNumber = `OM-${today}-${String(count + 1).padStart(4, '0')}`;
+            const count = await em.count(Sale);
+            let invoiceNumber = `OM-${today}-${String(count + 1).padStart(4, '0')}`;
+            // Handle race conditions: if the number already exists, increment until unique
+            let attempts = 0;
+            while (attempts < 10) {
+                const exists = await em.findOne(Sale, { where: { invoiceNumber } });
+                if (!exists) break;
+                attempts++;
+                invoiceNumber = `OM-${today}-${String(count + 1 + attempts).padStart(4, '0')}`;
+            }
 
             // Payment calculations
             const paidAmount = dto.paidAmount !== undefined ? dto.paidAmount : total;
@@ -485,6 +493,8 @@ export class SalesService {
         if (newStatus === DeliveryPaidStatus.PAID) {
             sale.paidAmount = Number(sale.total);
             sale.remainingAmount = 0;
+            // Auto-mark as delivered when paid (customer pays on delivery)
+            sale.deliveryOrderStatus = DeliveryOrderStatus.DELIVERED;
         } else if (newStatus === DeliveryPaidStatus.UNPAID) {
             sale.paidAmount = 0;
             sale.remainingAmount = Number(sale.total);
@@ -507,6 +517,30 @@ export class SalesService {
             entityId: saleId,
             description: `تحديث حالة التوصيل: ${oldStatus} → ${newStatus}`,
             details: { oldStatus, newStatus, note },
+            userId,
+        }).catch(e => console.error('Activity log failed:', e.message));
+
+        return sale;
+    }
+
+    // ─── Confirm Delivery (mark as delivered without payment change) ───
+    async confirmDeliveryOrder(saleId: string, userId: string, note?: string) {
+        const sale = await this.saleRepo.findOne({ where: { id: saleId } });
+        if (!sale) throw new NotFoundException('Sale not found');
+        if (sale.paymentMethod !== PaymentMethod.DELIVERY) {
+            throw new BadRequestException('Only delivery sales can have delivery status updated');
+        }
+
+        const oldStatus = sale.deliveryOrderStatus || 'PENDING';
+        sale.deliveryOrderStatus = DeliveryOrderStatus.DELIVERED;
+        await this.saleRepo.save(sale);
+
+        this.activityLog.log({
+            action: 'DELIVERY_CONFIRMED',
+            entityType: 'sale',
+            entityId: saleId,
+            description: `تأكيد تسليم الطلب: ${sale.invoiceNumber}`,
+            details: { oldStatus, newStatus: 'DELIVERED', note },
             userId,
         }).catch(e => console.error('Activity log failed:', e.message));
 

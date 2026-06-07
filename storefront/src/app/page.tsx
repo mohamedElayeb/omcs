@@ -680,11 +680,8 @@ export default function StorefrontPage() {
                     <select value={form.deliveryCompany}
                       onChange={e => setForm({ ...form, deliveryCompany: e.target.value })}>
                       <option value="">اختر...</option>
-                      <option value="SPRINT">Sprint</option>
-                      <option value="YALLA_DELIVERY">Yalla Delivery</option>
-                      <option value="WASIL">Wasil</option>
+                      <option value="DARB_AL_SABIL">درب السبيل</option>
                       <option value="SELF_PICKUP">استلام ذاتي</option>
-                      <option value="OTHER">أخرى</option>
                     </select>
                   </div>
                 </div>
@@ -843,13 +840,22 @@ export default function StorefrontPage() {
             }}>
               <h3 style={{ color: '#92400e', fontSize: '.95rem', marginBottom: 10, fontWeight: 700 }}>🏦 مطلوب تحويل بنكي</h3>
               <p style={{ fontSize: '.85rem', color: '#78350f', lineHeight: 1.7, marginBottom: 10 }}>
-                حوّل مبلغ <strong>{formatPrice(orderResult.total)} د.ل</strong> إلى:
+                حوّل مبلغ <strong>{formatPrice(orderResult.total)} د.ل</strong> إلى أحد الحسابات التالية:
               </p>
-              <div style={{ background: 'rgba(255,255,255,.7)', borderRadius: 8, padding: 12, fontSize: '.82rem', lineHeight: 1.8, color: '#78350f' }}>
-                <div><strong>البنك:</strong> مصرف الجمهورية</div>
-                <div><strong>رقم الحساب:</strong> XXXX-XXXX-XXXX</div>
-                <div><strong>الاسم:</strong> OMCS</div>
-                <div><strong>المرجع:</strong> {orderResult.orderNumber}</div>
+              <div style={{ background: 'rgba(255,255,255,.7)', borderRadius: 8, padding: 12, fontSize: '.82rem', lineHeight: 1.9, color: '#78350f', marginBottom: 10 }}>
+                <div style={{ fontWeight: 700, marginBottom: 4, color: '#92400e' }}>🏦 الخيار 1 — مصرف التجارة والتنمية:</div>
+                <div><strong>الاسم:</strong> الهادي العائب</div>
+                <div><strong>رقم الحساب:</strong> 0021472629001</div>
+                <div><strong>IBAN:</strong> LY43010021000021472629001</div>
+              </div>
+              <div style={{ background: 'rgba(255,255,255,.7)', borderRadius: 8, padding: 12, fontSize: '.82rem', lineHeight: 1.9, color: '#78350f' }}>
+                <div style={{ fontWeight: 700, marginBottom: 4, color: '#92400e' }}>🏦 الخيار 2 — المصرف الاسلامي فرع تاجوراء:</div>
+                <div><strong>الاسم:</strong> الهادي العائب</div>
+                <div><strong>رقم الحساب:</strong> 107458343404018</div>
+                <div><strong>IBAN:</strong> LY49025004107458343404018</div>
+              </div>
+              <div style={{ fontSize: '.82rem', color: '#78350f', marginTop: 8 }}>
+                <strong>المرجع:</strong> {orderResult.orderNumber}
               </div>
               <p style={{ fontSize: '.8rem', color: '#92400e', marginTop: 10, fontStyle: 'italic' }}>
                 بعد التحويل، أكد عبر الزر أدناه.

@@ -138,9 +138,11 @@ export class OrdersService {
                 });
             }
 
-            // 3. Delivery fee (can be set by admin later or from city-based lookup)
-            const deliveryFee = 0; // Phase 1: admin sets manually
-            const total = subtotal + deliveryFee;
+                    // 3. Delivery fee — NOT added at order creation.
+            //    Admin sets it later via updateDelivery AFTER confirming the order.
+            //    Customer only sees subtotal until delivery is confirmed.
+            const deliveryFee = 0;
+            const total = subtotal; // Total = subtotal only; deliveryFee added after admin confirms
 
             // 4. Create order
             const orderNumber = await this.generateOrderNumber();
@@ -422,7 +424,21 @@ export class OrdersService {
         if (!order) throw new NotFoundException('Order not found');
         order.paymentStatus = OrderPaymentStatus.REJECTED;
         if (note) order.paymentNote = note;
-        await this.orderRepo.save(order);
+
+        // Auto-cancel order on payment rejection → release stock reservations
+        if (order.status === OrderStatus.PENDING || order.status === OrderStatus.CONFIRMED) {
+            const oldStatus = order.status;
+            order.status = OrderStatus.CANCELLED;
+            order.adminNotes = (order.adminNotes || '') + `\n[${new Date().toISOString()}] Auto-cancelled: payment rejected`;
+            await this.orderRepo.save(order);
+            await this.releaseReservations(orderId);
+            this.events.server?.emit('order.updated', {
+                orderId, orderNumber: order.orderNumber,
+                oldStatus, newStatus: OrderStatus.CANCELLED,
+            });
+        } else {
+            await this.orderRepo.save(order);
+        }
 
         this.activityLog.log({
             action: 'ORDER_PAYMENT_REJECT',

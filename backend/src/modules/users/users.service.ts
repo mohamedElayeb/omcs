@@ -11,7 +11,7 @@ export class UsersService {
     findAll() {
         return this.repo.find({
             relations: ['branch'],
-            select: ['id', 'email', 'fullName', 'role', 'branchId', 'isActive', 'createdAt'],
+            select: ['id', 'email', 'fullName', 'role', 'branchId', 'isActive', 'createdAt', 'permissions'],
             order: { createdAt: 'DESC' },
         });
     }

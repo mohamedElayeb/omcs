@@ -165,6 +165,7 @@ export default function InventoryPage() {
     const totalStock = filteredGroups.reduce((s, g) => s + g.totalQuantity, 0);
     const lowStockProducts = filteredGroups.filter(g => g.totalQuantity > 0 && g.totalQuantity <= 1).length;
     const totalValue = filteredGroups.reduce((s, g) => s + (g.inventoryValue || 0), 0);
+    const totalSaleValue = filteredGroups.reduce((s, g) => s + ((g as any).saleValue || 0), 0);
 
     if (loading) return <div style={{ textAlign: 'center', padding: 60, color: 'var(--text-muted)' }}>{t('common.loading')}</div>;
 
@@ -189,6 +190,10 @@ export default function InventoryPage() {
                 <div className="kpi-card">
                     <div className="kpi-label">{t('inventory.inventoryValue')}</div>
                     <div className="kpi-value" style={{ fontSize: 18 }}>{fmt(totalValue)} {t('common.lyd')}</div>
+                </div>
+                <div className="kpi-card">
+                    <div className="kpi-label">{t('inventory.saleValue') || 'قيمة المبيعات'}</div>
+                    <div className="kpi-value" style={{ fontSize: 18, color: 'var(--green)' }}>{fmt(totalSaleValue)} {t('common.lyd')}</div>
                 </div>
             </div>
 
