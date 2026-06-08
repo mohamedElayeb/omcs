@@ -36,9 +36,6 @@ export class ProductsController {
     @Get('products')
     findAll(@Query() query: any) { return this.service.findAll(query); }
 
-    @Get('products/:id')
-    findOne(@Param('id') id: string) { return this.service.findOne(id); }
-
     @Get('products/next-sku')
     @Roles(UserRole.OWNER, UserRole.MANAGER)
     async getNextSku(@Query('count') count?: string) {
@@ -49,6 +46,9 @@ export class ProductsController {
 
     @Get('products/sku/:sku')
     findBySku(@Param('sku') sku: string) { return this.service.findBySku(sku); }
+
+    @Get('products/:id')
+    findOne(@Param('id') id: string) { return this.service.findOne(id); }
 
     @Post('products')
     @Roles(UserRole.OWNER, UserRole.MANAGER)
