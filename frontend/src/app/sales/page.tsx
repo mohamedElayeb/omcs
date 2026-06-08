@@ -125,7 +125,12 @@ export default function SalesPage() {
         const subtotal = Number(sale.subtotal) || 0;
         const discountAmount = Number(sale.discountAmount) || 0;
         const total = Number(sale.total) || 0;
-        const paymentLabel = sale.paymentMethod === 'CASH' ? 'Cash' : sale.paymentMethod === 'CARD' ? 'Card' : sale.paymentMethod === 'DELIVERY' ? 'Delivery' : sale.paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : sale.paymentMethod;
+        let paymentLabel = sale.paymentMethod === 'CASH' ? 'Cash' : sale.paymentMethod === 'CARD' ? 'Card' : sale.paymentMethod === 'DELIVERY' ? 'Delivery' : sale.paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : sale.paymentMethod;
+        if (sale.splitPaymentMethod && Number(sale.splitPaymentAmount) > 0) {
+            const splitLabel = sale.splitPaymentMethod === 'CASH' ? 'Cash' : sale.splitPaymentMethod === 'CARD' ? 'Card' : sale.splitPaymentMethod === 'DELIVERY' ? 'Delivery' : sale.splitPaymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : sale.splitPaymentMethod;
+            const mainAmt = total - Number(sale.splitPaymentAmount);
+            paymentLabel = `${paymentLabel} (${rcptFmt(mainAmt)}) + ${splitLabel} (${rcptFmt(sale.splitPaymentAmount)})`;
+        }
         const barcodeText = sale.invoiceNumber || '';
 
         const receiptHTML = `

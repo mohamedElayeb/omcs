@@ -328,29 +328,35 @@ export default function ProductsPage() {
 
     const generateMatrix = () => {
         const sizes = parseSeparated(matrixSizes);
-        const colors = parseSeparated(matrixColors);
+        const typedColors = parseSeparated(matrixColors);
+        const allColors = [...Array.from(pickedColors), ...typedColors.filter(c => !pickedColors.has(c))];
         if (sizes.length === 0) { toast.warning('Enter at least one size'); return; }
         const rows: VariantRow[] = [];
-        if (colors.length === 0) {
+        if (allColors.length === 0) {
             for (const size of sizes) rows.push(makeRow(size, ''));
         } else {
-            for (const size of sizes) for (const color of colors)
+            for (const size of sizes) for (const color of allColors)
                 rows.push(makeRow(size, color));
         }
         setVariants(prev => [...prev, ...rows]);
+        setPickedColors(new Set());
+        setMatrixColors('');
     };
 
     const generateRange = () => {
         const from = Number(rangeFrom), to = Number(rangeTo), step = Number(rangeStep) || 1;
         if (isNaN(from) || isNaN(to) || from > to) { toast.warning('Invalid range'); return; }
-        const colors = parseSeparated(rangeColors);
+        const typedColors = parseSeparated(rangeColors);
+        const allColors = [...Array.from(pickedColors), ...typedColors.filter(c => !pickedColors.has(c))];
         const rows: VariantRow[] = [];
         for (let s = from; s <= to; s += step) {
             const size = String(s);
-            if (colors.length === 0) rows.push(makeRow(size, ''));
-            else for (const color of colors) rows.push(makeRow(size, color));
+            if (allColors.length === 0) rows.push(makeRow(size, ''));
+            else for (const color of allColors) rows.push(makeRow(size, color));
         }
         setVariants(prev => [...prev, ...rows]);
+        setPickedColors(new Set());
+        setRangeColors('');
     };
 
     const generatePaste = () => {
@@ -1185,19 +1191,57 @@ export default function ProductsPage() {
                                     <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
                                         أدخل المقاسات والألوان مفصولة بفواصل أو مسافات. التقاطع بين المقاس واللون ينشئ متغيراً.
                                     </p>
-                                    <div className="grid-2" style={{ marginBottom: 8 }}>
-                                        <div className="form-group" style={{ marginBottom: 0 }}>
+                                    <div style={{ marginBottom: 12 }}>
+                                        <div className="form-group">
                                             <label className="form-label">المقاسات *</label>
                                             <input className="form-input" value={matrixSizes}
                                                 onChange={e => setMatrixSizes(e.target.value)}
-                                                placeholder="S, M, L, XL  or  40, 41, 42, 43" />
+                                                placeholder="S, M, L, XL  or  40, 41, 42, 43" style={{ fontSize: 13 }} />
                                         </div>
-                                        <div className="form-group" style={{ marginBottom: 0 }}>
-                                            <label className="form-label">الألوان (اختياري)</label>
-                                            <input className="form-input" value={matrixColors}
-                                                onChange={e => setMatrixColors(e.target.value)}
-                                                placeholder="Black, White, Grey" />
+                                    </div>
+                                    <div style={{ marginBottom: 12 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                            <label className="form-label" style={{ marginBottom: 0 }}>الألوان (اختياري)</label>
+                                            <div style={{ display: 'flex', gap: 4 }}>
+                                                <button className="btn btn-secondary btn-sm" onClick={pickAllColors} style={{ fontSize: 10, padding: '2px 8px' }}>✅ الكل</button>
+                                                <button className="btn btn-secondary btn-sm" onClick={pickNoColors} style={{ fontSize: 10, padding: '2px 8px' }}>✕ مسح</button>
+                                            </div>
                                         </div>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                                            {COLOR_PRESETS.map(c => {
+                                                const active = pickedColors.has(c.name);
+                                                return (
+                                                    <button key={c.name}
+                                                        onClick={() => togglePickColor(c.name)}
+                                                        style={{
+                                                            padding: '5px 12px',
+                                                            borderRadius: 8,
+                                                            border: active ? '2px solid var(--gold)' : '2px solid var(--border)',
+                                                            background: active ? 'rgba(212, 175, 55, 0.15)' : 'var(--bg-secondary)',
+                                                            color: active ? 'var(--gold)' : 'var(--text-secondary)',
+                                                            fontWeight: active ? 700 : 500,
+                                                            fontSize: 12,
+                                                            cursor: 'pointer',
+                                                            transition: 'all 0.15s',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: 6,
+                                                        }}>
+                                                        <span style={{
+                                                            width: 14, height: 14, borderRadius: '50%',
+                                                            background: c.hex,
+                                                            border: c.name === 'White' ? '1px solid #ccc' : '1px solid transparent',
+                                                            flexShrink: 0,
+                                                        }} />
+                                                        {c.name}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        <input className="form-input" value={matrixColors}
+                                            onChange={e => setMatrixColors(e.target.value)}
+                                            placeholder="ألوان إضافية (كتابة): Teal, Coral, ..."
+                                            style={{ fontSize: 12, padding: '6px 10px' }} />
                                     </div>
                                     <button className="btn btn-primary btn-sm" onClick={generateMatrix}>⚡ توليد المتغيرات</button>
                                 </div>
@@ -1208,7 +1252,7 @@ export default function ProductsPage() {
                                     <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
                                         توليد المقاسات من خلال نطاق أرقام.
                                     </p>
-                                    <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                                    <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
                                         <div className="form-group" style={{ marginBottom: 0, flex: '0 0 100px' }}>
                                             <label className="form-label">من</label>
                                             <input type="number" className="form-input" value={rangeFrom}
@@ -1224,11 +1268,50 @@ export default function ProductsPage() {
                                             <input type="number" className="form-input" value={rangeStep}
                                                 onChange={e => setRangeStep(e.target.value)} placeholder="1" />
                                         </div>
-                                        <div className="form-group" style={{ marginBottom: 0, flex: 1, minWidth: 150 }}>
-                                            <label className="form-label">الألوان (اختياري)</label>
-                                            <input className="form-input" value={rangeColors}
-                                                onChange={e => setRangeColors(e.target.value)} placeholder="Black, White" />
+                                    </div>
+                                    <div style={{ marginBottom: 12 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                            <label className="form-label" style={{ marginBottom: 0 }}>الألوان (اختياري)</label>
+                                            <div style={{ display: 'flex', gap: 4 }}>
+                                                <button className="btn btn-secondary btn-sm" onClick={pickAllColors} style={{ fontSize: 10, padding: '2px 8px' }}>✅ الكل</button>
+                                                <button className="btn btn-secondary btn-sm" onClick={pickNoColors} style={{ fontSize: 10, padding: '2px 8px' }}>✕ مسح</button>
+                                            </div>
                                         </div>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                                            {COLOR_PRESETS.map(c => {
+                                                const active = pickedColors.has(c.name);
+                                                return (
+                                                    <button key={c.name}
+                                                        onClick={() => togglePickColor(c.name)}
+                                                        style={{
+                                                            padding: '5px 12px',
+                                                            borderRadius: 8,
+                                                            border: active ? '2px solid var(--gold)' : '2px solid var(--border)',
+                                                            background: active ? 'rgba(212, 175, 55, 0.15)' : 'var(--bg-secondary)',
+                                                            color: active ? 'var(--gold)' : 'var(--text-secondary)',
+                                                            fontWeight: active ? 700 : 500,
+                                                            fontSize: 12,
+                                                            cursor: 'pointer',
+                                                            transition: 'all 0.15s',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: 6,
+                                                        }}>
+                                                        <span style={{
+                                                            width: 14, height: 14, borderRadius: '50%',
+                                                            background: c.hex,
+                                                            border: c.name === 'White' ? '1px solid #ccc' : '1px solid transparent',
+                                                            flexShrink: 0,
+                                                        }} />
+                                                        {c.name}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        <input className="form-input" value={rangeColors}
+                                            onChange={e => setRangeColors(e.target.value)}
+                                            placeholder="ألوان إضافية (كتابة): Teal, Coral, ..."
+                                            style={{ fontSize: 12, padding: '6px 10px' }} />
                                     </div>
                                     <button className="btn btn-primary btn-sm" onClick={generateRange}>⚡ توليد المتغيرات</button>
                                 </div>

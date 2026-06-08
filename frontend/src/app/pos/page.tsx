@@ -337,10 +337,33 @@ export default function POSPage() {
         try {
             if (isOnline) {
                 const result = await salesApi.create(token!, payload);
-                setSaleResult({ ...result, _cartItems: cartSnapshot, _discountPercent: receiptDiscount, _paymentMethod: receiptPayment });
+                setSaleResult({
+                    ...result,
+                    _cartItems: cartSnapshot,
+                    _discountPercent: receiptDiscount,
+                    _paymentMethod: receiptPayment,
+                    customerName: result.customerName || payload.customerName,
+                    customerPhone: result.customerPhone || payload.customerPhone,
+                    deliveryAddress: result.deliveryAddress || payload.deliveryAddress,
+                    deliveryCity: result.deliveryCity || payload.deliveryCity,
+                    splitPaymentMethod: result.splitPaymentMethod || payload.splitPaymentMethod,
+                    splitPaymentAmount: result.splitPaymentAmount || payload.splitPaymentAmount
+                });
             } else {
                 await addToOutbox('sale', payload);
-                setSaleResult({ offline: true, total, _cartItems: cartSnapshot, _discountPercent: receiptDiscount, _paymentMethod: receiptPayment });
+                setSaleResult({
+                    offline: true,
+                    total,
+                    _cartItems: cartSnapshot,
+                    _discountPercent: receiptDiscount,
+                    _paymentMethod: receiptPayment,
+                    customerName: payload.customerName,
+                    customerPhone: payload.customerPhone,
+                    deliveryAddress: payload.deliveryAddress,
+                    deliveryCity: payload.deliveryCity,
+                    splitPaymentMethod: payload.splitPaymentMethod,
+                    splitPaymentAmount: payload.splitPaymentAmount
+                });
             }
             setCart([]); setDiscountPercent(0); setManagerOverrideBy(null);
             setPaymentMethod('CASH'); setSaleNotes('');
@@ -1099,7 +1122,13 @@ export default function POSPage() {
                 const rcptPctDisc = rcptSub * ((saleResult._discountPercent || 0) / 100);
                 const rcptTotalDisc = rcptItemDisc + rcptPctDisc;
                 const rcptDate = (() => { const d = new Date(); return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getFullYear()).slice(-2)} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; })();
-                const rcptPayment = saleResult._paymentMethod === 'CASH' ? 'Cash' : saleResult._paymentMethod === 'CARD' ? 'Card' : saleResult._paymentMethod === 'DELIVERY' ? 'Delivery' : saleResult._paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : saleResult._paymentMethod;
+                const computedTotal = saleResult.total || (rcptSub - rcptTotalDisc);
+                let rcptPayment = saleResult._paymentMethod === 'CASH' ? 'Cash' : saleResult._paymentMethod === 'CARD' ? 'Card' : saleResult._paymentMethod === 'DELIVERY' ? 'Delivery' : saleResult._paymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : saleResult._paymentMethod;
+                if (saleResult.splitPaymentMethod && Number(saleResult.splitPaymentAmount) > 0) {
+                    const splitLabel = saleResult.splitPaymentMethod === 'CASH' ? 'Cash' : saleResult.splitPaymentMethod === 'CARD' ? 'Card' : saleResult.splitPaymentMethod === 'DELIVERY' ? 'Delivery' : saleResult.splitPaymentMethod === 'BANK_TRANSFER' ? 'Bank Transfer' : saleResult.splitPaymentMethod;
+                    const mainAmt = computedTotal - Number(saleResult.splitPaymentAmount);
+                    rcptPayment = `${rcptPayment} (${rcptFmt(mainAmt)}) + ${splitLabel} (${rcptFmt(saleResult.splitPaymentAmount)})`;
+                }
                 const barcodeText = saleResult.invoiceNumber || '';
 
                 const receiptHTML = `
@@ -1218,9 +1247,17 @@ export default function POSPage() {
   <div class="totals-section">
     <div>Subtotal : ${rcptFmt(rcptSub)} LYD</div>
     <div>Discount : ${rcptTotalDisc > 0 ? rcptFmt(rcptTotalDisc) : '0'} LYD</div>
-    <div style="font-weight:bold !important;">Total : ${rcptFmt(saleResult.total || 0)} LYD</div>
+    <div style="font-weight:bold !important;">Total : ${rcptFmt(computedTotal)} LYD</div>
     <div>Paid by: ${rcptPayment}</div>
   </div>
+  
+  ${saleResult.customerName ? `
+    <div class="dotted-line"></div>
+    <div style="margin-top:8px !important; font-size:11px !important; color:#000 !important; line-height:1.4 !important; font-family:Arial,sans-serif !important;">
+      <div>Customer: ${saleResult.customerName}${saleResult.customerPhone ? ' (' + saleResult.customerPhone + ')' : ''}</div>
+      ${saleResult.deliveryAddress ? '<div>Address: ' + (saleResult.deliveryCity ? saleResult.deliveryCity + ', ' : '') + saleResult.deliveryAddress + '</div>' : ''}
+    </div>
+  ` : ''}
   
   ${barcodeText ? `
     <div class="dotted-line"></div>
