@@ -43,6 +43,26 @@ const CATEGORY_PRESET_MAP: Record<string, SizePresetKey> = {
     'sweaters': 'clothing',
 };
 
+// ─── Color Presets ───
+const COLOR_PRESETS = [
+    { name: 'Black', nameAr: 'أسود', hex: '#222222' },
+    { name: 'White', nameAr: 'أبيض', hex: '#F5F5F5' },
+    { name: 'Grey', nameAr: 'رمادي', hex: '#9E9E9E' },
+    { name: 'Navy', nameAr: 'كحلي', hex: '#1B2A4A' },
+    { name: 'Blue', nameAr: 'أزرق', hex: '#2196F3' },
+    { name: 'Red', nameAr: 'أحمر', hex: '#E53935' },
+    { name: 'Green', nameAr: 'أخضر', hex: '#43A047' },
+    { name: 'Beige', nameAr: 'بيج', hex: '#D4C5A9' },
+    { name: 'Brown', nameAr: 'بني', hex: '#795548' },
+    { name: 'Olive', nameAr: 'زيتوني', hex: '#6B8E23' },
+    { name: 'Burgundy', nameAr: 'خمري', hex: '#800020' },
+    { name: 'Pink', nameAr: 'وردي', hex: '#E91E8C' },
+    { name: 'Yellow', nameAr: 'أصفر', hex: '#FDD835' },
+    { name: 'Orange', nameAr: 'برتقالي', hex: '#FF9800' },
+    { name: 'Purple', nameAr: 'بنفسجي', hex: '#7B1FA2' },
+    { name: 'Camel', nameAr: 'جملي', hex: '#C19A6B' },
+];
+
 interface VariantRow {
     sku: string;
     size: string;
@@ -105,6 +125,7 @@ export default function ProductsPage() {
     const [pickPreset, setPickPreset] = useState<SizePresetKey>('clothing');
     const [pickedSizes, setPickedSizes] = useState<Set<string>>(new Set());
     const [pickColors, setPickColors] = useState('');
+    const [pickedColors, setPickedColors] = useState<Set<string>>(new Set());
     const [pasteText, setPasteText] = useState('');
     const [bulkCost, setBulkCost] = useState('');
     const [bulkSale, setBulkSale] = useState('');
@@ -352,26 +373,47 @@ export default function ProductsPage() {
         });
     };
 
+    // Quick pick: toggle a color on/off
+    const togglePickColor = (color: string) => {
+        setPickedColors(prev => {
+            const next = new Set(prev);
+            if (next.has(color)) next.delete(color); else next.add(color);
+            return next;
+        });
+    };
+
     // Quick pick: select all sizes in current preset
     const pickAll = () => {
         setPickedSizes(new Set(SIZE_PRESETS[pickPreset].sizes));
     };
 
-    // Quick pick: clear all
+    // Quick pick: clear all sizes
     const pickNone = () => setPickedSizes(new Set());
 
-    // Quick pick: generate variants from selected sizes
+    // Quick pick: select all colors
+    const pickAllColors = () => {
+        setPickedColors(new Set(COLOR_PRESETS.map(c => c.name)));
+    };
+
+    // Quick pick: clear all colors
+    const pickNoColors = () => setPickedColors(new Set());
+
+    // Quick pick: generate variants from selected sizes + colors
     const generateFromPick = () => {
         if (pickedSizes.size === 0) { toast.warning('Select at least one size'); return; }
-        const colors = parseSeparated(pickColors);
+        // Combine picked colors with any typed colors
+        const typedColors = parseSeparated(pickColors);
+        const allColors = [...Array.from(pickedColors), ...typedColors.filter(c => !pickedColors.has(c))];
         const sizes = SIZE_PRESETS[pickPreset].sizes.filter(s => pickedSizes.has(s)); // maintain order
         const rows: VariantRow[] = [];
         for (const size of sizes) {
-            if (colors.length === 0) rows.push(makeRow(size, ''));
-            else for (const color of colors) rows.push(makeRow(size, color));
+            if (allColors.length === 0) rows.push(makeRow(size, ''));
+            else for (const color of allColors) rows.push(makeRow(size, color));
         }
         setVariants(prev => [...prev, ...rows]);
         setPickedSizes(new Set()); // clear after generating
+        setPickedColors(new Set());
+        setPickColors('');
     };
 
     const autoGenerateSkus = async () => {
@@ -1061,28 +1103,79 @@ export default function ProductsPage() {
                                             );
                                         })}
                                     </div>
-                                    {/* Select all / Clear + Colors */}
-                                    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', marginBottom: 10, flexWrap: 'wrap' }}>
+                                    {/* Select all / Clear for sizes */}
+                                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
                                         <button className="btn btn-secondary btn-sm" onClick={pickAll} style={{ fontSize: 11 }}>✅ الكل</button>
                                         <button className="btn btn-secondary btn-sm" onClick={pickNone} style={{ fontSize: 11 }}>✕ مسح</button>
-                                        <div className="form-group" style={{ marginBottom: 0, flex: 1, minWidth: 150 }}>
-                                            <label className="form-label">الألوان (اختياري)</label>
-                                            <input className="form-input" value={pickColors}
-                                                onChange={e => setPickColors(e.target.value)}
-                                                placeholder="Black, White, Grey" />
-                                        </div>
                                     </div>
+
+                                    {/* ── Color Picker ── */}
+                                    <div style={{ marginBottom: 12 }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                                            <label className="form-label" style={{ marginBottom: 0 }}>الألوان (اختياري)</label>
+                                            <div style={{ display: 'flex', gap: 4 }}>
+                                                <button className="btn btn-secondary btn-sm" onClick={pickAllColors} style={{ fontSize: 10, padding: '2px 8px' }}>✅ الكل</button>
+                                                <button className="btn btn-secondary btn-sm" onClick={pickNoColors} style={{ fontSize: 10, padding: '2px 8px' }}>✕ مسح</button>
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                                            {COLOR_PRESETS.map(c => {
+                                                const active = pickedColors.has(c.name);
+                                                return (
+                                                    <button key={c.name}
+                                                        onClick={() => togglePickColor(c.name)}
+                                                        style={{
+                                                            padding: '5px 12px',
+                                                            borderRadius: 8,
+                                                            border: active ? '2px solid var(--gold)' : '2px solid var(--border)',
+                                                            background: active ? 'rgba(212, 175, 55, 0.15)' : 'var(--bg-secondary)',
+                                                            color: active ? 'var(--gold)' : 'var(--text-secondary)',
+                                                            fontWeight: active ? 700 : 500,
+                                                            fontSize: 12,
+                                                            cursor: 'pointer',
+                                                            transition: 'all 0.15s',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: 6,
+                                                        }}>
+                                                        <span style={{
+                                                            width: 14, height: 14, borderRadius: '50%',
+                                                            background: c.hex,
+                                                            border: c.name === 'White' ? '1px solid #ccc' : '1px solid transparent',
+                                                            flexShrink: 0,
+                                                        }} />
+                                                        {c.name}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                        {/* Custom color input for unlisted colors */}
+                                        <input className="form-input" value={pickColors}
+                                            onChange={e => setPickColors(e.target.value)}
+                                            placeholder="ألوان إضافية: Teal, Coral, ..."
+                                            style={{ fontSize: 12, padding: '6px 10px' }} />
+                                    </div>
+
+                                    {/* Summary */}
                                     {pickedSizes.size > 0 && (
-                                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8 }}>
-                                            المحدد: <strong style={{ color: 'var(--gold)' }}>{Array.from(pickedSizes).join(', ')}</strong>
-                                            {pickColors && ` × ${parseSeparated(pickColors).length} لون/ألوان`}
-                                            {' → '}
-                                            <strong>{pickedSizes.size * Math.max(1, parseSeparated(pickColors).length)} متغير</strong>
+                                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8, padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: 8, border: '1px solid var(--border)' }}>
+                                            📐 المقاسات: <strong style={{ color: 'var(--gold)' }}>{Array.from(pickedSizes).join(', ')}</strong>
+                                            {(pickedColors.size > 0 || pickColors) && (
+                                                <><br />🎨 الألوان: <strong style={{ color: 'var(--gold)' }}>
+                                                    {[...Array.from(pickedColors), ...parseSeparated(pickColors).filter(c => !pickedColors.has(c))].join(', ')}
+                                                </strong></>
+                                            )}
+                                            <br />
+                                            {'→ '}
+                                            <strong style={{ color: 'var(--text-primary)' }}>
+                                                {pickedSizes.size * Math.max(1, [...Array.from(pickedColors), ...parseSeparated(pickColors).filter(c => !pickedColors.has(c))].length)} متغير
+                                            </strong>
                                         </div>
                                     )}
                                     <button className="btn btn-primary btn-sm" onClick={generateFromPick}
-                                        disabled={pickedSizes.size === 0}>
-                                        ⚡ توليد {pickedSizes.size * Math.max(1, parseSeparated(pickColors).length)} من المتغيرات
+                                        disabled={pickedSizes.size === 0}
+                                        style={{ width: '100%', justifyContent: 'center', padding: '10px 16px', fontSize: 14 }}>
+                                        ⚡ توليد {pickedSizes.size * Math.max(1, [...Array.from(pickedColors), ...parseSeparated(pickColors).filter(c => !pickedColors.has(c))].length)} من المتغيرات
                                     </button>
                                 </div>
                             )}
