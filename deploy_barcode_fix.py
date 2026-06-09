@@ -13,6 +13,8 @@ files = [
      '/opt/omcs/frontend/src/app/sales/page.tsx'),
     (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\pos\page.tsx',
      '/opt/omcs/frontend/src/app/pos/page.tsx'),
+    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\returns\page.tsx',
+     '/opt/omcs/frontend/src/app/returns/page.tsx'),
     (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\globals.css',
      '/opt/omcs/frontend/src/app/globals.css'),
 ]

@@ -76,7 +76,8 @@
         "barcodes": "Barcodes",
         "returns": "Returns",
         "activityLog": "Activity Log",
-        "users": "Users"
+        "users": "Users",
+        "closings": "Daily Closings"
     },
     "login": {
         "title": "OMCS",
@@ -749,7 +750,32 @@
         "splitPayment": "Split Pay",
         "splitPaymentTitle": "Split Payment (2 Methods)",
         "splitPaymentHint": "Pick the second method and enter the amount",
-        "splitAmount": "Amount"
+        "splitAmount": "Amount",
+        "endSession": "End of Session",
+        "declareCash": "Declare Cash",
+        "expectedCash": "Expected Cash",
+        "declaredCash": "Declared Cash",
+        "difference": "Difference",
+        "totalSales": "Total Sales",
+        "totalReturns": "Total Returns",
+        "netSales": "Net Sales",
+        "cashSales": "Cash Sales",
+        "cardSales": "Card Sales",
+        "bankSales": "Bank Transfer Sales",
+        "deliverySales": "Delivery Sales",
+        "cashReturns": "Cash Returns",
+        "cardReturns": "Card Returns",
+        "bankReturns": "Bank Transfer Returns",
+        "totalProfit": "Total Profit",
+        "transactionCount": "Transaction Count",
+        "closeSessionSuccess": "Daily closing submitted successfully!",
+        "alreadyClosed": "Session for this branch and date has already been closed.",
+        "shortage": "Shortage",
+        "surplus": "Surplus",
+        "notesPlaceholder": "Additional notes about the closing...",
+        "confirmClosing": "Are you sure you want to close the session? This will lock today's transactions.",
+        "submitClosing": "Submit Daily Closing",
+        "zReport": "Daily Z-Report"
     },
     "pageTitles": {
         "dashboard": "Dashboard",
@@ -762,7 +788,8 @@
         "prices": "Prices",
         "exchangeRate": "Exchange Rate",
         "barcodes": "Barcodes",
-        "returns": "Returns"
+        "returns": "Returns",
+        "closings": "Daily Closings"
     },
     "searchBar": {
         "placeholder": "Search by name, brand, SKU, size...",

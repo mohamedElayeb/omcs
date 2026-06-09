@@ -522,6 +522,7 @@ export default function ProductsPage() {
             const rateAtPurchase = Number(purchaseUsdRate) || usdRate;
             const created = await productsApi.create(token, {
                 ...newProduct,
+                nameAr: newProduct.name,
                 imageUrl,
                 variants: variants.map(v => {
                     // Compute LYD from USD at submission time
@@ -597,7 +598,10 @@ export default function ProductsPage() {
                 await productsApi.addImage(token, editProduct.id, file);
             }
             // Update product fields
-            await productsApi.update(token, editProduct.id, editForm);
+            await productsApi.update(token, editProduct.id, {
+                ...editForm,
+                nameAr: editForm.name,
+            });
             // Update variant sizes (existing) and create new variants
             for (const v of editProduct.variants || []) {
                 if (v._isNew) {
@@ -1023,24 +1027,18 @@ export default function ProductsPage() {
 
                             {/* Product Fields */}
                             <div style={{ flex: 1, minWidth: 280 }}>
+                                <div className="form-group" style={{ marginBottom: 16 }}>
+                                    <label className="form-label">{t('products.productName')}</label>
+                                    <input className="form-input" value={newProduct.name}
+                                        onChange={e => setNewProduct({ ...newProduct, name: e.target.value })}
+                                        placeholder="مثال: تيشيرت Vaganza" />
+                                </div>
                                 <div className="grid-2">
-                                    <div className="form-group">
-                                        <label className="form-label">{t('products.productName')}</label>
-                                        <input className="form-input" value={newProduct.name}
-                                            onChange={e => setNewProduct({ ...newProduct, name: e.target.value })}
-                                            placeholder="مثال: هاتف آيفون 13" />
-                                    </div>
-                                    <div className="form-group">
-                                        <label className="form-label">{t('products.nameArabicLabel')}</label>
-                                        <input className="form-input" value={newProduct.nameAr}
-                                            onChange={e => setNewProduct({ ...newProduct, nameAr: e.target.value })}
-                                            placeholder="الاسم بالعربي" dir="rtl" />
-                                    </div>
                                     <div className="form-group">
                                         <label className="form-label">الماركة</label>
                                         <input className="form-input" value={newProduct.brand}
                                             onChange={e => setNewProduct({ ...newProduct, brand: e.target.value })}
-                                            placeholder="مثال: أبل" />
+                                            placeholder="مثال: Vaganza" />
                                     </div>
                                     <div className="form-group">
                                         <label className="form-label">الفئة</label>
@@ -1547,26 +1545,21 @@ export default function ProductsPage() {
                             </div>
                             {/* Fields */}
                             <div style={{ flex: 1, minWidth: 250 }}>
+                                <div className="form-group">
+                                    <label className="form-label">{t('products.productName')}</label>
+                                    <input className="form-input" value={editForm.name}
+                                        onChange={e => setEditForm({ ...editForm, name: e.target.value })} style={{ fontSize: 13 }} />
+                                </div>
                                 <div className="grid-2">
-                                    <div className="form-group">
-                                        <label className="form-label">{t('products.productName')}</label>
-                                        <input className="form-input" value={editForm.name}
-                                            onChange={e => setEditForm({ ...editForm, name: e.target.value })} />
-                                    </div>
-                                    <div className="form-group">
-                                        <label className="form-label">{t('products.nameArabicLabel')}</label>
-                                        <input className="form-input" value={editForm.nameAr}
-                                            onChange={e => setEditForm({ ...editForm, nameAr: e.target.value })} dir="rtl" />
-                                    </div>
-                                    <div className="form-group">
+                                    <div className="form-group" style={{ marginBottom: 0 }}>
                                         <label className="form-label">الماركة</label>
                                         <input className="form-input" value={editForm.brand}
-                                            onChange={e => setEditForm({ ...editForm, brand: e.target.value })} />
+                                            onChange={e => setEditForm({ ...editForm, brand: e.target.value })} style={{ fontSize: 13 }} />
                                     </div>
-                                    <div className="form-group">
+                                    <div className="form-group" style={{ marginBottom: 0 }}>
                                         <label className="form-label">الفئة</label>
                                         <select className="form-input" value={editForm.categoryId}
-                                            onChange={e => setEditForm({ ...editForm, categoryId: e.target.value })}>
+                                            onChange={e => setEditForm({ ...editForm, categoryId: e.target.value })} style={{ fontSize: 13 }}>
                                             <option value="">{t('products.selectCategoryOption')}</option>
                                             {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                                         </select>

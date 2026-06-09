@@ -76,7 +76,8 @@
         "barcodes": "الباركود",
         "returns": "ترجيع",
         "activityLog": "سجل النشاطات",
-        "users": "المستخدمين"
+        "users": "المستخدمين",
+        "closings": "إغلاق اليومية"
     },
     "login": {
         "title": "OMCS",
@@ -749,7 +750,32 @@
         "splitPayment": "دفع مقسم",
         "splitPaymentTitle": "دفع مقسم (طريقتين)",
         "splitPaymentHint": "اختر الطريقة الثانية وأدخل المبلغ",
-        "splitAmount": "المبلغ"
+        "splitAmount": "المبلغ",
+        "endSession": "إغلاق الوردية",
+        "declareCash": "التصريح بالنقدية",
+        "expectedCash": "النقدية المتوقعة",
+        "declaredCash": "النقدية المصرح بها",
+        "difference": "الفارق",
+        "totalSales": "إجمالي المبيعات",
+        "totalReturns": "إجمالي المرتجعات",
+        "netSales": "صافي المبيعات",
+        "cashSales": "مبيعات الكاش",
+        "cardSales": "مبيعات البطاقة",
+        "bankSales": "مبيعات التحويل",
+        "deliverySales": "مبيعات التوصيل",
+        "cashReturns": "مرتجعات الكاش",
+        "cardReturns": "مرتجعات البطاقة",
+        "bankReturns": "مرتجعات التحويل",
+        "totalProfit": "إجمالي الأرباح",
+        "transactionCount": "عدد المعاملات",
+        "closeSessionSuccess": "تم إغلاق الوردية بنجاح!",
+        "alreadyClosed": "تم إغلاق الوردية بالفعل لهذا اليوم لهذا الفرع",
+        "shortage": "عجز",
+        "surplus": "زيادة",
+        "notesPlaceholder": "ملاحظات إضافية حول الإغلاق...",
+        "confirmClosing": "هل أنت متأكد من رغبتك في إغلاق الوردية؟ سيتم قفل المعاملات لهذا اليوم.",
+        "submitClosing": "إرسال وإغلاق اليومية",
+        "zReport": "تقرير إغلاق اليوم Z-REPORT"
     },
     "pageTitles": {
         "dashboard": "لوحة التحكم",
@@ -762,7 +788,8 @@
         "prices": "الأسعار",
         "exchangeRate": "سعر الصرف",
         "barcodes": "الباركود",
-        "returns": "المرتجعات"
+        "returns": "المرتجعات",
+        "closings": "إغلاقات اليومية"
     },
     "searchBar": {
         "placeholder": "بحث بالاسم، الماركة، SKU، المقاس...",

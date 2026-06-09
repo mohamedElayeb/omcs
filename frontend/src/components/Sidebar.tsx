@@ -17,6 +17,7 @@ const allNavItems = [
     { href: '/exchange-rate', labelKey: 'nav.exchangeRate', icon: '💱', roles: ['OWNER', 'MANAGER'], perm: 'exchange_rate' },
     { href: '/barcodes', labelKey: 'nav.barcodes', icon: '🏷️', roles: ['OWNER', 'MANAGER', 'CASHIER'], perm: 'barcodes' },
     { href: '/activity-log', labelKey: 'nav.activityLog', icon: '📋', roles: ['OWNER', 'MANAGER'], perm: 'activity_log' },
+    { href: '/closings', labelKey: 'nav.closings', icon: '🔒', roles: ['OWNER', 'MANAGER'], perm: 'closings' },
     { href: '/users', labelKey: 'nav.users', icon: '👥', roles: ['OWNER', 'MANAGER'], perm: 'users' },
 ];
 

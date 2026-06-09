@@ -42,6 +42,15 @@ export class DailyClosing {
     @Column({ name: 'transaction_count', type: 'int', default: 0 })
     transactionCount: number;
 
+    @Column({ name: 'cash_declared', type: 'decimal', precision: 12, scale: 3, default: 0 })
+    cashDeclared: number;
+
+    @Column({ name: 'cash_expected', type: 'decimal', precision: 12, scale: 3, default: 0 })
+    cashExpected: number;
+
+    @Column({ name: 'difference', type: 'decimal', precision: 12, scale: 3, default: 0 })
+    difference: number;
+
     @Column({ type: 'text', nullable: true })
     notes: string;
 

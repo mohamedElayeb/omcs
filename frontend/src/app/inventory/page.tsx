@@ -341,22 +341,22 @@ export default function InventoryPage() {
                                                 <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 11 }}>
                                                     {isExpanded ? '▼' : '▶'}
                                                 </td>
-                                                {/* Thumbnail */}
-                                                <td>
-                                                    <div style={{
-                                                        width: 40, height: 40, borderRadius: 6, overflow: 'hidden',
-                                                        background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center',
-                                                        justifyContent: 'center', border: '1px solid var(--border)',
-                                                        cursor: group.imageUrl ? 'pointer' : 'default',
-                                                    }} onClick={(e) => { e.stopPropagation(); group.imageUrl && setPreviewModal(imgSrc(group.imageUrl)); }}>
-                                                        {group.imageUrl ? (
-                                                            <img src={imgSrc(group.imageUrl)} alt="" loading="lazy"
-                                                                style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                                        ) : (
-                                                            <span style={{ fontSize: 16, opacity: 0.3 }}>📦</span>
-                                                        )}
-                                                    </div>
-                                                </td>
+                                                 {/* Thumbnail */}
+                                                 <td>
+                                                     <div style={{
+                                                         width: 140, height: 140, borderRadius: 12, overflow: 'hidden',
+                                                         background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center',
+                                                         justifyContent: 'center', border: '1px solid var(--border)',
+                                                         cursor: group.imageUrl ? 'pointer' : 'default',
+                                                     }} onClick={(e) => { e.stopPropagation(); group.imageUrl && setPreviewModal(imgSrc(group.imageUrl)); }}>
+                                                         {group.imageUrl ? (
+                                                             <img src={imgSrc(group.imageUrl)} alt="" loading="lazy"
+                                                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                         ) : (
+                                                             <span style={{ fontSize: 32, opacity: 0.3 }}>📦</span>
+                                                         )}
+                                                     </div>
+                                                 </td>
                                                 <td>
                                                     <div style={{ fontWeight: 600 }}>{group.productName}</div>
                                                     {group.brand && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{group.brand}</div>}

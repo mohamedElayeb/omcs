@@ -230,11 +230,36 @@ export default function ReturnsPage() {
             return `<tr><td>${desc}</td><td style="text-align:center">${i.quantity}</td><td style="text-align:right">${fmt(i.unitPrice)}</td><td style="text-align:right">${fmt(i.lineRefundTotal)}</td></tr>`;
         }).join('');
         w.document.write(`<html><head><title>Return ${ret.returnReceiptNo}</title>
-      <style>body{font-family:monospace;font-size:12px;padding:10px;max-width:420px;margin:0 auto}
-      table{width:100%;border-collapse:collapse}td,th{padding:4px;text-align:left;border-bottom:1px dashed #ccc}
-      .center{text-align:center}.bold{font-weight:bold}.line{border-top:1px dashed #000;margin:8px 0}
+      <style>body{font-family:Arial,sans-serif;font-size:12px;padding:10px;max-width:420px;margin:0 auto}
+      table{width:100%;border-collapse:collapse}td,th{padding:4px;text-align:left;border-bottom:1px dotted #000}
+      .center{text-align:center}.bold{font-weight:bold}.line{border-top:1px dotted #000;margin:8px 0}
+      .logo-title {
+        font-family: Arial, Helvetica, sans-serif !important;
+        font-weight: 800 !important;
+        font-style: italic !important;
+        font-size: 32px !important;
+        line-height: 0.9 !important;
+        letter-spacing: -1px !important;
+        text-transform: none !important;
+        text-align: center !important;
+        color: #000 !important;
+        margin-bottom: 6px !important;
+      }
+      .logo-sub {
+        font-size: 11px !important;
+        font-family: Arial, sans-serif !important;
+        font-weight: normal !important;
+        text-align: center !important;
+        color: #000 !important;
+        margin-top: 4px !important;
+        margin-bottom: 8px !important;
+      }
       @media print{button{display:none}}</style></head><body>
-      <div class="center"><h2>Outlet Master</h2><p>RETURN RECEIPT</p></div>
+      <div class="logo-title">
+        <span>Outlet</span>
+        <span style="display:block;">master</span>
+      </div>
+      <p class="logo-sub">Return processed successfully</p>
       <div class="line"></div>
       <p>Return #: <span class="bold">${ret.returnReceiptNo}</span></p>
       <p>Original Invoice: <span class="bold">${ret.originalSale?.invoiceNumber || '—'}</span></p>

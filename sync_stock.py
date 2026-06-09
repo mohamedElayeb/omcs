@@ -69,16 +69,36 @@ def main():
         7009: 'Sneakers',
         7010: 'Bags',
     }
+
+    # Load existing products from database
+    print("Loading existing products...")
+    prod_raw = remote_query("SELECT name, id FROM products;")
+    existing_products = {}
+    for line in prod_raw.split('\n'):
+        parts = line.split('|')
+        if len(parts) >= 2:
+            existing_products[parts[0].strip().lower()] = parts[1].strip()
+            
+    # Load existing variants from database
+    print("Loading existing product variants...")
+    var_raw = remote_query("SELECT sku, id, product_id FROM product_variants;")
+    existing_variants = {}
+    for line in var_raw.split('\n'):
+        parts = line.split('|')
+        if len(parts) >= 3:
+            existing_variants[parts[0].strip().lower()] = {
+                'id': parts[1].strip(),
+                'product_id': parts[2].strip()
+            }
     
     # 4. Build SQL
     sql = []
     
-    # TRUNCATE with CASCADE - fast and handles foreign keys
-    sql.append("TRUNCATE TABLE inventory CASCADE;\n")
-    sql.append("TRUNCATE TABLE product_variants CASCADE;\n")
-    sql.append("TRUNCATE TABLE products CASCADE;\n")
+    # We ONLY truncate the inventory table (current stock levels).
+    # Products and Variants tables are preserved to protect sales history referential integrity!
+    sql.append("TRUNCATE TABLE inventory;\n")
     
-    stats = {'products': 0, 'variants': 0, 'inventory': 0, 'total_qty': 0}
+    stats = {'products_added': 0, 'products_updated': 0, 'variants_added': 0, 'variants_updated': 0, 'inventory': 0, 'total_qty': 0}
     used_skus = set()
     
     for p in products:
@@ -90,9 +110,16 @@ def main():
         cat_name = src_cat.get(cat_id_src, 'T-Shirts')
         cat_id = cat_map.get(cat_name, default_cat)
         
-        pid = str(uuid.uuid4())
-        sql.append(f"INSERT INTO products (id, name, name_ar, category_id, image_url) VALUES ('{pid}', '{esc(pname)}', '{esc(pname)}', '{cat_id}', '{esc(image_url)}');\n")
-        stats['products'] += 1
+        pname_lower = pname.lower()
+        if pname_lower in existing_products:
+            pid = existing_products[pname_lower]
+            sql.append(f"UPDATE products SET name = '{esc(pname)}', category_id = '{cat_id}', image_url = '{esc(image_url)}' WHERE id = '{pid}';\n")
+            stats['products_updated'] += 1
+        else:
+            pid = str(uuid.uuid4())
+            existing_products[pname_lower] = pid
+            sql.append(f"INSERT INTO products (id, name, name_ar, category_id, image_url) VALUES ('{pid}', '{esc(pname)}', '{esc(pname)}', '{cat_id}', '{esc(image_url)}');\n")
+            stats['products_added'] += 1
         
         for v in p.get('variants', []):
             sku = v.get('sku','').strip()
@@ -111,9 +138,16 @@ def main():
                 final_sku = f"{sku}_{str(uuid.uuid4())[:4]}"
             used_skus.add(final_sku)
             
-            vid = str(uuid.uuid4())
-            sql.append(f"INSERT INTO product_variants (id, sku, product_id, size, sale_price, cost_price, profit_margin) VALUES ('{vid}', '{esc(final_sku)}', '{pid}', '{esc(size)}', {sp}, {cp}, {margin:.2f});\n")
-            stats['variants'] += 1
+            sku_lower = final_sku.lower()
+            if sku_lower in existing_variants:
+                vid = existing_variants[sku_lower]['id']
+                sql.append(f"UPDATE product_variants SET size = '{esc(size)}', sale_price = {sp}, cost_price = {cp}, profit_margin = {margin:.2f}, product_id = '{pid}' WHERE id = '{vid}';\n")
+                stats['variants_updated'] += 1
+            else:
+                vid = str(uuid.uuid4())
+                existing_variants[sku_lower] = {'id': vid, 'product_id': pid}
+                sql.append(f"INSERT INTO product_variants (id, sku, product_id, size, sale_price, cost_price, profit_margin) VALUES ('{vid}', '{esc(final_sku)}', '{pid}', '{esc(size)}', {sp}, {cp}, {margin:.2f});\n")
+                stats['variants_added'] += 1
             
             if stock > 0:
                 bid = store_to_branch.get(store_id, branch_list[0])
@@ -121,8 +155,8 @@ def main():
                 stats['inventory'] += 1
                 stats['total_qty'] += stock
     
-    print(f"\nProducts: {stats['products']}")
-    print(f"Variants: {stats['variants']}")
+    print(f"\nProducts added: {stats['products_added']}, updated: {stats['products_updated']}")
+    print(f"Variants added: {stats['variants_added']}, updated: {stats['variants_updated']}")
     print(f"In-stock: {stats['inventory']}, Total qty: {stats['total_qty']}")
     print(f"SQL lines: {len(sql)}")
     

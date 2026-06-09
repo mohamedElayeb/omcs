@@ -146,15 +146,16 @@ export default function SalesPage() {
       color: #000 !important;
     }
     .receipt-container .logo-title {
-      font-family: 'Arial Black', Impact, sans-serif !important;
-      font-weight: 900 !important;
-      font-size: 28px !important;
-      line-height: 0.95 !important;
+      font-family: Arial, Helvetica, sans-serif !important;
+      font-weight: 800 !important;
+      font-style: italic !important;
+      font-size: 32px !important;
+      line-height: 0.9 !important;
       letter-spacing: -1px !important;
       text-transform: none !important;
       text-align: center !important;
       color: #000 !important;
-      margin-bottom: 4px !important;
+      margin-bottom: 6px !important;
     }
     .receipt-container .logo-sub {
       font-size: 11px !important;
@@ -187,7 +188,7 @@ export default function SalesPage() {
     .receipt-container th {
       background: transparent !important;
       color: #000 !important;
-      font-weight: normal !important;
+      font-weight: bold !important;
       font-size: 12px !important;
       padding: 4px 0 !important;
       border: none !important;
@@ -211,6 +212,10 @@ export default function SalesPage() {
       margin-top: 6px !important;
       font-family: Arial, sans-serif !important;
     }
+    .receipt-container svg {
+      max-width: 100% !important;
+      height: auto !important;
+    }
   </style>
   
   <div class="logo-title">
@@ -219,9 +224,7 @@ export default function SalesPage() {
   </div>
   <p class="logo-sub">Thank you for choosing us!</p>
   
-  <div class="dotted-line"></div>
-  
-  <div class="info-section">
+  <div class="info-section" style="margin-top: 10px !important;">
     <div>Date: ${dateStr}</div>
     <div>Branch: ${sale.branch?.name || ''}</div>
     <div>Served by: ${sale.cashier?.fullName || 'Cashier'}</div>
@@ -256,10 +259,9 @@ export default function SalesPage() {
   ` : ''}
 
   ${barcodeText ? `
-    <div class="dotted-line"></div>
-    <div style="text-align:center !important; margin-top:12px !important;">
+    <div style="text-align:center !important; margin-top:15px !important;">
       <svg id="receipt-barcode" style="margin: 0 auto !important; display: block !important;"></svg>
-      <div style="font-size:10px !important; font-family:monospace !important; margin-top:4px !important; letter-spacing:2px !important; color:#000 !important;">${barcodeText}</div>
+      <div style="font-size:11px !important; font-family:Arial, sans-serif !important; font-weight:normal !important; margin-top:4px !important; letter-spacing:1px !important; color:#000 !important; text-align:center !important;">${barcodeText}</div>
     </div>
   ` : ''}
 </div>`;
@@ -270,14 +272,15 @@ export default function SalesPage() {
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: Arial, sans-serif; direction: ltr; text-align: left; color: #000; background: #fff; }
+  svg { max-width: 100% !important; height: auto !important; }
   @media print { body { width: 80mm; margin: 0; } }
 </style></head><body>\n${receiptHTML}\n<script>
   try {
     var el = document.getElementById('receipt-barcode');
     if (el && '${barcodeText}') {
       JsBarcode(el, '${barcodeText}', {
-        format: 'CODE128', width: 2, height: 50,
-        displayValue: false, margin: 10, background: '#ffffff',
+        format: 'CODE128', width: 1.5, height: 40,
+        displayValue: false, margin: 0, background: '#ffffff',
       });
     }
   } catch(e) {}

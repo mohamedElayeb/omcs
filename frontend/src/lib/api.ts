@@ -292,3 +292,18 @@ export const usersApi = {
     deactivate: (token: string, id: string) =>
         apiFetch<any>(`/api/users/${id}`, { token, method: 'DELETE' }),
 };
+
+// Closings (Daily Closing / Z-Report)
+export const closingsApi = {
+    getCurrent: (token: string, branchId: string, date: string) =>
+        apiFetch<any>(`/api/daily-closings/current?branchId=${branchId}&date=${date}`, { token }),
+    create: (token: string, data: { branchId: string; date: string; cashDeclared: number; notes?: string }) =>
+        apiFetch<any>('/api/daily-closings', {
+            token,
+            method: 'POST',
+            body: JSON.stringify(data),
+        }),
+    getHistory: (token: string, branchId?: string) =>
+        apiFetch<any[]>(`/api/daily-closings${branchId ? `?branchId=${branchId}` : ''}`, { token }),
+};
+

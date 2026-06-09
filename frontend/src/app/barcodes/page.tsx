@@ -1,7 +1,7 @@
 'use client';
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useAuthStore } from '../../lib/store';
-import { productsApi } from '../../lib/api';
+import { productsApi, inventoryApi } from '../../lib/api';
 import { useToast } from '../../components/Toast';
 import { useTranslation } from '../../lib/i18n';
 
@@ -124,7 +124,7 @@ const isBarcodeCompatible = (sku: string): boolean => {
 };
 
 export default function BarcodesPage() {
-    const { token } = useAuthStore();
+    const { token, selectedBranchId } = useAuthStore();
     const toast = useToast();
     const { t } = useTranslation();
     const [products, setProducts] = useState<any[]>([]);
@@ -139,14 +139,55 @@ export default function BarcodesPage() {
     const previewRef = useRef<HTMLDivElement>(null);
     const canvasRefs = useRef<Map<string, HTMLCanvasElement>>(new Map());
 
-    // Load products
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname}:4000` : 'http://localhost:4000');
+    
+    const imgSrc = (imageUrl?: string) => {
+        if (!imageUrl) return '';
+        if (imageUrl.startsWith('http')) return imageUrl;
+        return `${API_URL}${imageUrl}`;
+    };
+
+    // Load products or branch inventory
     useEffect(() => {
         if (!token) return;
-        productsApi.findAll(token).then(p => {
-            setProducts(p);
-            setLoading(false);
-        }).catch(console.error);
-    }, [token]);
+        setLoading(true);
+        if (selectedBranchId) {
+            inventoryApi.findAll(token, selectedBranchId).then(items => {
+                // Group inventory items by product
+                const productMap = new Map<string, any>();
+                for (const item of items) {
+                    const v = item.variant;
+                    if (!v) continue;
+                    const p = v.product;
+                    if (!p) continue;
+                    
+                    if (!productMap.has(p.id)) {
+                        productMap.set(p.id, {
+                            ...p,
+                            variants: []
+                        });
+                    }
+                    productMap.get(p.id).variants.push({
+                        ...v,
+                        quantity: item.quantity
+                    });
+                }
+                setProducts(Array.from(productMap.values()));
+                setLoading(false);
+            }).catch(err => {
+                console.error(err);
+                setLoading(false);
+            });
+        } else {
+            productsApi.findAll(token).then(p => {
+                setProducts(p);
+                setLoading(false);
+            }).catch(err => {
+                console.error(err);
+                setLoading(false);
+            });
+        }
+    }, [token, selectedBranchId]);
 
     // Render barcode on canvas
     const renderBarcode = useCallback((canvas: HTMLCanvasElement | null, sku: string, heightMm: number, xScale: number) => {
@@ -594,7 +635,7 @@ export default function BarcodesPage() {
   }
   html, body {
     width: ${labelW}mm;
-    height: ${labelH}mm;
+    height: auto;
     margin: 0;
     padding: 0;
     background: #fff;
@@ -609,7 +650,8 @@ export default function BarcodesPage() {
   }
   .label-page {
     width: ${labelW}mm;
-    height: ${labelH}mm;
+    height: calc(${labelH}mm - 0.8mm);
+    max-height: calc(${labelH}mm - 0.8mm);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -624,8 +666,8 @@ export default function BarcodesPage() {
     writing-mode: horizontal-tb !important;
   }
   .label-page:last-child {
-    page-break-after: auto;
-    break-after: auto;
+    page-break-after: avoid;
+    break-after: avoid;
   }
   .barcode {
     display: block;
@@ -639,8 +681,8 @@ export default function BarcodesPage() {
       size: ${pgW}mm ${pgH}mm;
       margin: 0 !important;
     }
-    html, body { width: ${labelW}mm; height: ${labelH}mm; margin: 0; padding: 0; }
-    .label-page { width: ${labelW}mm; height: ${labelH}mm; transform: none !important; }
+    html, body { width: ${labelW}mm; height: auto; margin: 0; padding: 0; }
+    .label-page { width: ${labelW}mm; height: calc(${labelH}mm - 0.8mm); max-height: calc(${labelH}mm - 0.8mm); transform: none !important; }
   }
 ` : `
   @page { margin: 2mm; size: auto; }
@@ -907,6 +949,22 @@ ${bodyContent}
                                             ref={el => { if (el) el.indeterminate = someSelected && !allSelected; }}
                                             onChange={() => toggleAllVariants(product)}
                                             style={{ width: 22, height: 22, accentColor: 'var(--gold)', flexShrink: 0 }} />
+                                        
+                                        {/* Product Thumbnail */}
+                                        <div style={{
+                                            width: 44, height: 44, borderRadius: 6, overflow: 'hidden',
+                                            background: 'var(--bg-primary)', display: 'flex', alignItems: 'center',
+                                            justifyContent: 'center', border: '1px solid var(--border)',
+                                            flexShrink: 0
+                                        }} onClick={() => toggleAllVariants(product)}>
+                                            {product.imageUrl ? (
+                                                <img src={imgSrc(product.imageUrl)} alt="" loading="lazy"
+                                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                            ) : (
+                                                <span style={{ fontSize: 16, opacity: 0.3 }}>📦</span>
+                                            )}
+                                        </div>
+
                                         <div style={{ flex: 1, minWidth: 0 }} onClick={() => toggleAllVariants(product)}>
                                             <div style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                                 {product.name}
@@ -964,8 +1022,13 @@ ${bodyContent}
                                                                 {variant.size && <span style={{ color: 'var(--gold)', fontWeight: 600 }}> • {variant.size}</span>}
                                                                 {variant.color && <span style={{ color: 'var(--text-secondary)' }}> / {variant.color}</span>}
                                                             </div>
-                                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-                                                                {fmtPrice(Number(variant.salePrice))} {t('common.lyd')}
+                                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2, display: 'flex', gap: 10, alignItems: 'center' }}>
+                                                                <span>{fmtPrice(Number(variant.salePrice))} {t('common.lyd')}</span>
+                                                                {variant.quantity !== undefined && (
+                                                                    <span style={{ color: 'var(--text-secondary)', background: 'rgba(255,255,255,0.05)', padding: '1px 5px', borderRadius: 4, fontSize: 11 }}>
+                                                                        {t('common.quantity') || 'الكمية'}: {variant.quantity}
+                                                                    </span>
+                                                                )}
                                                             </div>
                                                         </div>
                                                         {isSelected && sel && (
@@ -1014,6 +1077,30 @@ ${bodyContent}
                         🖨️ {t('barcodes.printDirect')}
                     </button>
                 </div>
+
+                {/* Print instructions banner */}
+                {labels.length > 0 && (
+                    <div style={{
+                        marginTop: 10,
+                        padding: '10px 14px',
+                        background: 'rgba(212, 175, 55, 0.12)',
+                        border: '1px solid rgba(212, 175, 55, 0.3)',
+                        borderRadius: 8,
+                        fontSize: 12,
+                        color: 'var(--gold)',
+                        lineHeight: 1.5,
+                        direction: 'rtl',
+                        textAlign: 'right'
+                    }}>
+                        💡 <strong>تعليمات الهامش والطباعة للماكينة الحرارية:</strong>
+                        <ul style={{ margin: '4px 0 0 0', paddingRight: 18, listStyleType: 'disc' }}>
+                            <li>في شاشة الطباعة، تأكد من ضبط <strong>الهوامش (Margins)</strong> على <strong>بلا (None)</strong> لكي يطبع على الحجم بالملي وبدون فراغ.</li>
+                            <li>تأكد من إيقاف خيار <strong>الرؤوس والتذييلات (Headers and Footers)</strong>.</li>
+                            <li>تأكد من اختيار <strong>حجم الورق الصحيح</strong> المقارب لحجم الملصق الخاص بك (مثال: 50x30mm).</li>
+                            <li>إذا خرجت الطباعة بشكل مقلوب أو جانبي، قم بتفعيل خيار <strong>🔄 Swap Page Orientation</strong> من القائمة الجانبية.</li>
+                        </ul>
+                    </div>
+                )}
 
                 {/* 1:1 Preview */}
                 <div className="card" style={{ padding: 20, flex: 1, overflow: 'auto' }}>

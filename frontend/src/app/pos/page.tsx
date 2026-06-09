@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useAuthStore } from '../../lib/store';
-import { productsApi, salesApi, authApi, inventoryApi, categoriesApi } from '../../lib/api';
+import { productsApi, salesApi, authApi, inventoryApi, categoriesApi, closingsApi } from '../../lib/api';
 import { useSocket } from '../../lib/useSocket';
 import { addToOutbox, generateIdempotencyKey } from '../../lib/outbox';
 import { useToast } from '../../components/Toast';
@@ -69,6 +69,79 @@ export default function POSPage() {
     // New: category filter & variant picker
     const [selectedCategory, setSelectedCategory] = useState<string>('all');
     const [selectedProduct, setSelectedProduct] = useState<any>(null);
+
+    // Closings State
+    const [showClosingModal, setShowClosingModal] = useState(false);
+    const [showConfirmCloseModal, setShowConfirmCloseModal] = useState(false);
+    const [declaredCash, setDeclaredCash] = useState('');
+    const [closingNotes, setClosingNotes] = useState('');
+    const [closingData, setClosingData] = useState<any>(null);
+    const [closingLoading, setClosingLoading] = useState(false);
+    const [closedReport, setClosedReport] = useState<any>(null);
+
+    const getLocalDateString = () => {
+        const d = new Date();
+        const year = d.getFullYear();
+        const month = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    };
+
+    const handleOpenClosingModal = async () => {
+        if (!branchId) {
+            toast.error('يجب اختيار فرع أولاً');
+            return;
+        }
+        setClosingLoading(true);
+        try {
+            const todayStr = getLocalDateString();
+            const data = await closingsApi.getCurrent(token!, branchId, todayStr);
+            setClosingData(data);
+            setDeclaredCash('');
+            setClosingNotes('');
+            setShowClosingModal(true);
+        } catch (err: any) {
+            toast.error(err.message || 'Failed to load daily closing data');
+        } finally {
+            setClosingLoading(false);
+        }
+    };
+
+    const handleClosingSubmit = () => {
+        if (!declaredCash || isNaN(Number(declaredCash))) {
+            toast.error(t('pos.declareCash') || 'يرجى إدخال مبلغ النقدية المصرح بها');
+            return;
+        }
+        setShowConfirmCloseModal(true);
+    };
+
+    const executeClosingSubmit = async () => {
+        setClosingLoading(true);
+        try {
+            const todayStr = getLocalDateString();
+            const payload = {
+                branchId: branchId!,
+                date: todayStr,
+                cashDeclared: Number(declaredCash),
+                notes: closingNotes
+            };
+            const result = await closingsApi.create(token!, payload);
+            
+            setClosedReport({
+                ...result,
+                _branchName: user?.branch?.name || branches.find((b: any) => b.id === branchId)?.name || 'Branch',
+                _closerName: user?.fullName || 'Cashier',
+                _dateStr: todayStr,
+            });
+            
+            setShowClosingModal(false);
+            toast.success(t('pos.closeSessionSuccess') || 'تم إغلاق الوردية وحفظ التقرير بنجاح');
+        } catch (err: any) {
+            toast.error(err.message || 'Failed to close session');
+        } finally {
+            setClosingLoading(false);
+        }
+    };
 
     // ─── Barcode Scanner ───
     const [scannerActive, setScannerActive] = useState(false);
@@ -739,9 +812,17 @@ export default function POSPage() {
 
             {/* Right: Cart */}
             <div className="pos-cart">
-                <div className="pos-cart-header">
-                    {t('pos.cart')} ({cart.reduce((s, c) => s + c.quantity, 0)} {t('pos.items')})
+                <div className="pos-cart-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>{t('pos.cart')} ({cart.reduce((s, c) => s + c.quantity, 0)} {t('pos.items')})</span>
                     {!isOnline && <span className="badge badge-red" style={{ marginInlineStart: 8 }}>{t('common.offline')}</span>}
+                    <button
+                        onClick={handleOpenClosingModal}
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontSize: 11, background: 'var(--bg-tertiary)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                        disabled={closingLoading}
+                    >
+                        🔒 {t('pos.endSession')}
+                    </button>
                 </div>
 
                 <div className="pos-cart-items">
@@ -1144,15 +1225,16 @@ export default function POSPage() {
       color: #000 !important;
     }
     .receipt-container .logo-title {
-      font-family: 'Arial Black', Impact, sans-serif !important;
-      font-weight: 900 !important;
-      font-size: 28px !important;
-      line-height: 0.95 !important;
+      font-family: Arial, Helvetica, sans-serif !important;
+      font-weight: 800 !important;
+      font-style: italic !important;
+      font-size: 32px !important;
+      line-height: 0.9 !important;
       letter-spacing: -1px !important;
       text-transform: none !important;
       text-align: center !important;
       color: #000 !important;
-      margin-bottom: 4px !important;
+      margin-bottom: 6px !important;
     }
     .receipt-container .logo-sub {
       font-size: 11px !important;
@@ -1185,7 +1267,7 @@ export default function POSPage() {
     .receipt-container th {
       background: transparent !important;
       color: #000 !important;
-      font-weight: normal !important;
+      font-weight: bold !important;
       font-size: 12px !important;
       padding: 4px 0 !important;
       border: none !important;
@@ -1209,6 +1291,10 @@ export default function POSPage() {
       margin-top: 6px !important;
       font-family: Arial, sans-serif !important;
     }
+    .receipt-container svg {
+      max-width: 100% !important;
+      height: auto !important;
+    }
   </style>
   
   <div class="logo-title">
@@ -1217,9 +1303,7 @@ export default function POSPage() {
   </div>
   <p class="logo-sub">Thank you for choosing us!</p>
   
-  <div class="dotted-line"></div>
-  
-  <div class="info-section">
+  <div class="info-section" style="margin-top: 10px !important;">
     <div>Date: ${rcptDate}</div>
     <div>Branch: ${user?.branch?.name || ''}</div>
     <div>Served by: ${user?.fullName || 'Cashier'}</div>
@@ -1260,10 +1344,9 @@ export default function POSPage() {
   ` : ''}
   
   ${barcodeText ? `
-    <div class="dotted-line"></div>
-    <div style="text-align:center !important; margin-top:12px !important;">
+    <div style="text-align:center !important; margin-top:15px !important;">
       <svg id="receipt-barcode" style="margin: 0 auto !important; display: block !important;"></svg>
-      <div style="font-size:10px !important; font-family:monospace !important; margin-top:4px !important; letter-spacing:2px !important; color:#000 !important;">${barcodeText}</div>
+      <div style="font-size:11px !important; font-family:Arial, sans-serif !important; font-weight:normal !important; margin-top:4px !important; letter-spacing:1px !important; color:#000 !important; text-align:center !important;">${barcodeText}</div>
     </div>
   ` : ''}
 </div>`;
@@ -1283,14 +1366,15 @@ export default function POSPage() {
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: Arial, sans-serif; direction: ltr; text-align: left; color: #000; background: #fff; }
+  svg { max-width: 100% !important; height: auto !important; }
   @media print { body { width: 80mm; margin: 0; } }
 </style></head><body>\n${receiptHTML}\n<script>
   try {
     var el = document.getElementById('receipt-barcode');
     if (el && '${barcodeText}') {
       JsBarcode(el, '${barcodeText}', {
-        format: 'CODE128', width: 2, height: 50,
-        displayValue: false, margin: 10, background: '#ffffff',
+        format: 'CODE128', width: 1.5, height: 40,
+        displayValue: false, margin: 0, background: '#ffffff',
       });
     }
   } catch(e) {}
@@ -1301,6 +1385,348 @@ export default function POSPage() {
                             >🖨️ طباعة الفاتورة</button>
                             <button className="btn btn-secondary" style={{ flex: 1 }}
                                 onClick={() => setSaleResult(null)}>✓ تم</button>
+                        </div>
+                    </div>
+                </div>
+                );
+            })()}
+
+            {showClosingModal && closingData && (
+                <div className="modal-overlay" onClick={() => setShowClosingModal(false)}>
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 500, width: '90vw' }}>
+                        <h2>🔒 {t('pos.endSession')}</h2>
+                        <p style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 16 }}>
+                            {t('common.date')}: {closingData.date} | {t('common.appName')}: {user?.branch?.name || branches.find((b: any) => b.id === branchId)?.name}
+                        </p>
+
+                        <div className="grid-2" style={{ marginBottom: 16 }}>
+                            <div className="form-group">
+                                <label className="form-label">{t('pos.expectedCash')} (💵 {t('pos.cashLabel')})</label>
+                                <div style={{ fontSize: 22, fontWeight: 700, color: 'var(--text-primary)' }}>
+                                    {fmt(closingData.cashExpected)} {t('common.lyd')}
+                                </div>
+                            </div>
+                            <div className="form-group">
+                                <label className="form-label">{t('pos.declaredCash')}</label>
+                                <input
+                                    type="number"
+                                    step="0.001"
+                                    className="form-input"
+                                    style={{ fontSize: 18, fontWeight: 700 }}
+                                    value={declaredCash}
+                                    onChange={e => setDeclaredCash(e.target.value)}
+                                    placeholder="0.00"
+                                    autoFocus
+                                />
+                            </div>
+                        </div>
+
+                        {/* Reconciled difference display */}
+                        {declaredCash !== '' && !isNaN(Number(declaredCash)) && (() => {
+                            const diff = Number(declaredCash) - Number(closingData.cashExpected);
+                            return (
+                                <div style={{
+                                    padding: '12px 16px',
+                                    borderRadius: 8,
+                                    marginBottom: 16,
+                                    background: diff === 0 ? 'var(--bg-tertiary)' : diff > 0 ? 'rgba(34, 197, 94, 0.1)' : 'rgba(239, 68, 68, 0.1)',
+                                    border: `1px solid ${diff === 0 ? 'var(--border)' : diff > 0 ? 'var(--green)' : 'var(--red)'}`,
+                                }}>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                        <span style={{ fontWeight: 600 }}>{t('pos.difference')}:</span>
+                                        <span style={{
+                                            fontSize: 18,
+                                            fontWeight: 700,
+                                            color: diff === 0 ? 'var(--text-primary)' : diff > 0 ? 'var(--green)' : 'var(--red)'
+                                        }}>
+                                            {diff > 0 ? '+' : ''}{fmt(diff)} {t('common.lyd')}
+                                        </span>
+                                    </div>
+                                    {diff !== 0 && (
+                                        <div style={{
+                                            fontSize: 12,
+                                            color: diff > 0 ? 'var(--green)' : 'var(--red)',
+                                            marginTop: 4,
+                                            textAlign: 'end',
+                                            fontWeight: 600
+                                        }}>
+                                            {diff > 0 ? `⚠️ ${t('pos.surplus')} (زيادة)` : `⚠️ ${t('pos.shortage')} (عجز)`}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })()}
+
+                        {/* Summary of other payment modes */}
+                        <div className="card" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border)', padding: 12, marginBottom: 16, borderRadius: 8 }}>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', borderBottom: '1px solid var(--border)', paddingBottom: 6, marginBottom: 8, display: 'flex', justifyContent: 'space-between' }}>
+                                <span>{t('pos.transactionCount')}</span>
+                                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{closingData.transactionCount}</span>
+                            </div>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span>💵 {t('pos.cashSales')}</span>
+                                    <span>{fmt(closingData.cashSales)} {t('common.lyd')}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span>💳 {t('pos.cardSales')}</span>
+                                    <span>{fmt(closingData.cardSales)} {t('common.lyd')}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span>🏦 {t('pos.bankSales')}</span>
+                                    <span>{fmt(closingData.bankSales)} {t('common.lyd')}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span>🚚 {t('pos.deliverySales')}</span>
+                                    <span>{fmt(closingData.deliverySales)} {t('common.lyd')}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--red)', borderBottom: '1px solid var(--border)', paddingBottom: 6, marginBottom: 4 }}>
+                                    <span>↩️ {t('pos.cashReturns')}</span>
+                                    <span>-{fmt(closingData.cashReturns)} {t('common.lyd')}</span>
+                                </div>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, fontSize: 14 }}>
+                                    <span>{t('pos.netSales')}</span>
+                                    <span style={{ color: 'var(--gold)' }}>{fmt(closingData.netSales)} {t('common.lyd')}</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="form-group" style={{ marginBottom: 16 }}>
+                            <label className="form-label">{t('common.notes')}</label>
+                            <textarea
+                                className="form-input"
+                                rows={2}
+                                value={closingNotes}
+                                onChange={e => setClosingNotes(e.target.value)}
+                                placeholder={t('pos.notesPlaceholder')}
+                                style={{ resize: 'none', color: 'var(--text-primary)' }}
+                            />
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 12 }}>
+                            <button
+                                className="btn btn-secondary"
+                                style={{ flex: 1, justifyContent: 'center' }}
+                                disabled={closingLoading}
+                                onClick={() => setShowClosingModal(false)}
+                            >
+                                {t('common.cancel')}
+                            </button>
+                            <button
+                                className="btn btn-primary"
+                                style={{ flex: 1, justifyContent: 'center' }}
+                                disabled={closingLoading || declaredCash === ''}
+                                onClick={handleClosingSubmit}
+                            >
+                                {closingLoading ? t('pos.processing') : t('pos.submitClosing')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {showConfirmCloseModal && (
+                <div className="modal-overlay" onClick={() => setShowConfirmCloseModal(false)}>
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 420, width: '90vw', textAlign: 'center', padding: '24px 20px', borderRadius: 12 }}>
+                        <div style={{ fontSize: 42, marginBottom: 12 }}>⚠️</div>
+                        <h2 style={{ marginBottom: 12, color: 'var(--text-primary)', fontSize: 18 }}>{t('pos.endSession') || 'إغلاق الوردية'}</h2>
+                        <p style={{ color: 'var(--text-secondary)', fontSize: 14, marginBottom: 24, lineHeight: 1.5 }}>
+                            {t('pos.confirmClosing') || 'هل أنت متأكد من رغبتك في إغلاق الوردية؟ سيتم قفل المعاملات لهذا اليوم.'}
+                        </p>
+                        <div style={{ display: 'flex', gap: 12 }}>
+                            <button
+                                className="btn btn-secondary"
+                                style={{ flex: 1, justifyContent: 'center' }}
+                                onClick={() => setShowConfirmCloseModal(false)}
+                            >
+                                {t('common.cancel') || 'إلغاء'}
+                            </button>
+                            <button
+                                className="btn btn-primary"
+                                style={{ flex: 1, justifyContent: 'center', background: 'var(--red)', borderColor: 'var(--red)', color: 'white' }}
+                                onClick={() => {
+                                    setShowConfirmCloseModal(false);
+                                    executeClosingSubmit();
+                                }}
+                            >
+                                {t('common.confirm') || 'تأكيد الإغلاق'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {closedReport && (() => {
+                const zFmt = (n: number) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                const zDate = (() => { const d = new Date(); return `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getFullYear()).slice(-2)} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`; })();
+                const diff = Number(closedReport.difference) || 0;
+                const diffText = diff === 0 ? 'BALANCED' : diff > 0 ? `SURPLUS (+${zFmt(diff)})` : `SHORTAGE (${zFmt(diff)})`;
+                
+                const zReportHTML = `
+<div class="receipt-container" style="direction:ltr;text-align:left;background:#fff;color:#000;padding:20px;font-family:Arial,sans-serif;font-size:13px;max-width:340px;margin:0 auto;box-sizing:border-box;">
+  <style>
+    .receipt-container * {
+      box-sizing: border-box !important;
+      margin: 0 !important;
+      padding: 0 !important;
+    }
+    .receipt-container {
+      background: #fff !important;
+      color: #000 !important;
+    }
+    .receipt-container .logo-title {
+      font-family: Arial, Helvetica, sans-serif !important;
+      font-weight: 800 !important;
+      font-style: italic !important;
+      font-size: 32px !important;
+      line-height: 0.9 !important;
+      letter-spacing: -1px !important;
+      text-transform: none !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin-bottom: 6px !important;
+    }
+    .receipt-container .logo-sub {
+      font-size: 11px !important;
+      font-family: Arial, sans-serif !important;
+      font-weight: normal !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin-top: 4px !important;
+    }
+    .receipt-container .info-section {
+      font-size: 11px !important;
+      line-height: 1.5 !important;
+      font-family: Arial, sans-serif !important;
+      text-align: center !important;
+      color: #000 !important;
+      margin: 6px 0 !important;
+    }
+    .receipt-container .dotted-line {
+      border-top: 1px dotted #000 !important;
+      margin: 8px 0 !important;
+      height: 0 !important;
+      display: block !important;
+    }
+    .receipt-container table {
+      width: 100% !important;
+      border-collapse: collapse !important;
+      margin-top: 8px !important;
+      border-bottom: 1px dotted #000 !important;
+    }
+    .receipt-container th {
+      background: transparent !important;
+      color: #000 !important;
+      font-weight: bold !important;
+      font-size: 12px !important;
+      padding: 4px 0 !important;
+      border: none !important;
+      white-space: nowrap !important;
+    }
+    .receipt-container td {
+      background: transparent !important;
+      color: #000 !important;
+      font-size: 12px !important;
+      padding: 5px 0 !important;
+      border: none !important;
+    }
+  </style>
+  
+  <div class="logo-title">
+    <span>Outlet</span>
+    <span style="display:block;">master</span>
+  </div>
+  <p class="logo-sub">Daily Z-Report / إغلاق يومي</p>
+  
+  <div class="info-section" style="margin-top: 10px !important;">
+    <div>Date: ${zDate}</div>
+    <div>Branch: ${closedReport._branchName}</div>
+    <div>Date Closed: ${closedReport._dateStr}</div>
+    <div>Closed By: ${closedReport._closerName}</div>
+  </div>
+  
+  <div class="dotted-line"></div>
+  
+  <table style="width:100%;">
+    <thead>
+      <tr style="border-bottom: 1px dotted #000 !important;">
+        <th style="text-align:left !important;">Metric</th>
+        <th style="text-align:right !important;">Value</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td style="text-align:left !important;">Transaction Count</td>
+        <td style="text-align:right !important; font-weight:bold !important;">${closedReport.transactionCount}</td>
+      </tr>
+      <tr>
+        <td style="text-align:left !important;">Total Sales</td>
+        <td style="text-align:right !important;">${zFmt(closedReport.totalSales)} LYD</td>
+      </tr>
+      <tr>
+        <td style="text-align:left !important;">Total Returns</td>
+        <td style="text-align:right !important;">${zFmt(closedReport.totalReturns)} LYD</td>
+      </tr>
+      <tr style="border-bottom: 1px dotted #000 !important; font-weight:bold !important;">
+        <td style="text-align:left !important;">Net Sales</td>
+        <td style="text-align:right !important;">${zFmt(closedReport.netSales)} LYD</td>
+      </tr>
+      <tr>
+        <td style="text-align:left !important;">Expected Cash</td>
+        <td style="text-align:right !important;">${zFmt(closedReport.cashExpected)} LYD</td>
+      </tr>
+      <tr>
+        <td style="text-align:left !important;">Declared Cash</td>
+        <td style="text-align:right !important; font-weight:bold !important;">${zFmt(closedReport.cashDeclared)} LYD</td>
+      </tr>
+      <tr style="font-weight:bold !important;">
+        <td style="text-align:left !important;">Difference</td>
+        <td style="text-align:right !important;">${diff > 0 ? '+' : ''}${zFmt(diff)} LYD</td>
+      </tr>
+      <tr>
+        <td style="text-align:left !important; font-size:11px !important; color:#555 !important;">Status</td>
+        <td style="text-align:right !important; font-weight:bold !important; font-size:11px !important;">${diffText}</td>
+      </tr>
+    </tbody>
+  </table>
+  
+  ${closedReport.notes ? `
+    <div style="margin-top:10px !important; font-size:11px !important; color:#000 !important; line-height:1.4 !important; font-family:Arial,sans-serif !important;">
+      <div style="font-weight:bold !important;">Notes:</div>
+      <div>${closedReport.notes}</div>
+    </div>
+    <div class="dotted-line"></div>
+  ` : '<div class="dotted-line"></div>'}
+  
+  <div style="margin-top:20px !important; font-size:11px !important; text-align:center !important;">
+    <div style="margin-bottom:30px !important;">Signature / التوقيع</div>
+    <div style="border-top:1px solid #000 !important; width:150px !important; margin:0 auto !important;"></div>
+  </div>
+</div>`;
+
+                return (
+                <div className="modal-overlay" onClick={() => setClosedReport(null)}>
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 380, width: '100%', padding: 0, overflow: 'hidden' }}>
+                        <div id="zreport-content" dangerouslySetInnerHTML={{ __html: zReportHTML }} style={{ background: '#fff', borderRadius: 8 }} />
+                        <div style={{ display: 'flex', gap: 8, padding: '16px 20px', justifyContent: 'center' }} className="receipt-actions">
+                            <button className="btn btn-primary" style={{ flex: 1 }}
+                                onClick={() => {
+                                    const printWin = window.open('', '_blank', 'width=400,height=600');
+                                    if (!printWin) return;
+                                    printWin.document.write(`<!DOCTYPE html>
+<html dir="ltr"><head><title>Z-Report</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: Arial, sans-serif; direction: ltr; text-align: left; color: #000; background: #fff; }
+  @media print { body { width: 80mm; margin: 0; } }
+</style></head><body>\n${zReportHTML}\n<script>
+  setTimeout(function() { window.print(); }, 500);
+<\/script></body></html>`);
+                                    printWin.document.close();
+                                }}
+                            >🖨️ طباعة التقرير</button>
+                            <button className="btn btn-secondary" style={{ flex: 1 }}
+                                onClick={() => setClosedReport(null)}>✓ إغلاق</button>
                         </div>
                     </div>
                 </div>
