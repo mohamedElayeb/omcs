@@ -1640,7 +1640,6 @@ tbody tr:last-child td {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 1;
 }
 
 /* ─── Sidebar overlay for mobile ─── */
@@ -1686,9 +1685,9 @@ tbody tr:last-child td {
 }
 
 /* ════════════════════════════════════════════════
-   MOBILE RESPONSIVE — PHONES (≤ 768px)
+   MOBILE RESPONSIVE — PHONES (≤ 600px)
    ════════════════════════════════════════════════ */
-@media (max-width: 768px) {
+@media (max-width: 600px) {
   html {
     font-size: 14px;
   }
