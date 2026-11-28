@@ -27,7 +27,7 @@ export class InventoryService {
             .leftJoinAndSelect('i.branch', 'b')
             .where('i.quantity > 0');  // Skip zero-stock for performance
         if (branchId) qb.andWhere('i.branchId = :bid', { bid: branchId });
-        return qb.orderBy('p.name', 'ASC').getMany();
+        return qb.orderBy('p.createdAt', 'DESC').addOrderBy('p.name', 'ASC').getMany();
     }
 
     async getAlerts() {
@@ -77,7 +77,7 @@ export class InventoryService {
         }
 
         // Only load in-stock by default (archive tab loads zero-stock separately)
-        const rows = await qb.orderBy('p.name', 'ASC').addOrderBy('v.size', 'ASC').getMany();
+        const rows = await qb.orderBy('p.createdAt', 'DESC').addOrderBy('p.name', 'ASC').addOrderBy('v.size', 'ASC').getMany();
 
         // Step 1: Consolidate batches by variant+branch
         const variantMap = new Map<string, {
