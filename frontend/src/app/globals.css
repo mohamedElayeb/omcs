@@ -222,7 +222,7 @@ textarea {
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   padding: 0 28px;
   position: sticky;
   top: 0;
@@ -244,6 +244,7 @@ textarea {
   align-items: center;
   gap: 16px;
   flex-shrink: 0;
+  margin-inline-end: 16px;
 }
 
 .branch-selector {
@@ -1640,7 +1641,6 @@ tbody tr:last-child td {
   align-items: center;
   gap: 12px;
   min-width: 0;
-  flex: 1;
 }
 
 /* ─── Sidebar overlay for mobile ─── */
