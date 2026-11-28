@@ -17,10 +17,12 @@ sftp = ssh.open_sftp()
 print("[OK] Connected to VPS via SSH & SFTP")
 
 files = [
-    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\inventory\page.tsx',
-     '/opt/omcs/frontend/src/app/inventory/page.tsx'),
+    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\backend\src\modules\inventory\inventory.service.ts',
+     '/opt/omcs/backend/src/modules/inventory/inventory.service.ts'),
     (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\barcodes\page.tsx',
      '/opt/omcs/frontend/src/app/barcodes/page.tsx'),
+    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\globals.css',
+     '/opt/omcs/frontend/src/app/globals.css'),
 ]
 
 for local, remote in files:
@@ -42,11 +44,14 @@ def execute_remote(cmd, timeout=600):
         print(f"Errors/Warnings:\n{err}")
     return out, err
 
+print("\n--- Rebuilding Backend Docker Container on VPS ---")
+execute_remote('cd /opt/omcs && docker compose -f docker-compose.prod.yml build omcs-backend')
+
 print("\n--- Rebuilding Frontend Docker Container on VPS ---")
 execute_remote('cd /opt/omcs && docker compose -f docker-compose.prod.yml build omcs-frontend')
 
 print("\n--- Recreating and starting containers ---")
-execute_remote('cd /opt/omcs && docker compose -f docker-compose.prod.yml up -d --force-recreate omcs-frontend')
+execute_remote('cd /opt/omcs && docker compose -f docker-compose.prod.yml up -d --force-recreate omcs-backend omcs-frontend')
 
 print("\nWaiting 15 seconds for services to settle...")
 time.sleep(15)

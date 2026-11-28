@@ -456,13 +456,16 @@ export default function TransfersPage() {
                                                 </div>
                                                 <div style={{ fontSize: 10, color: '#666', fontFamily: 'monospace' }}>{item.sku} • متاح: {item.available}</div>
                                             </div>
-                                            <input type="number" min={1} max={item.available} value={item.quantity}
-                                                onChange={e => updateCartQty(item.variantId, Number(e.target.value))}
-                                                style={{
-                                                    width: 60, padding: '4px 8px', borderRadius: 6,
-                                                    border: '1px solid #333', background: '#0d0d14', color: '#e0e0e0',
-                                                    textAlign: 'center', fontSize: 14, fontWeight: 700,
-                                                }} />
+                                            <div className="qty-pill">
+                                                <button type="button" className="qty-pill-btn" onClick={() => updateCartQty(item.variantId, item.quantity - 1)} disabled={item.quantity <= 1}>−</button>
+                                                <input
+                                                    type="number"
+                                                    className="qty-pill-input"
+                                                    value={item.quantity}
+                                                    onChange={e => updateCartQty(item.variantId, Math.max(1, Math.min(item.available, parseInt(e.target.value) || 1)))}
+                                                />
+                                                <button type="button" className="qty-pill-btn" onClick={() => updateCartQty(item.variantId, item.quantity + 1)} disabled={item.quantity >= item.available}>+</button>
+                                            </div>
                                             <button onClick={() => removeFromCart(item.variantId)}
                                                 style={{ background: 'none', border: 'none', color: '#f87171', cursor: 'pointer', fontSize: 16, padding: '4px' }}>✕</button>
                                         </div>

@@ -20,6 +20,9 @@ export class Product {
     @Column({ length: 100, nullable: true })
     brand: string;
 
+    @Column({ name: 'supplier_code', length: 100, nullable: true })
+    supplierCode: string;
+
     @Column({ name: 'category_id', nullable: true })
     categoryId: string;
 

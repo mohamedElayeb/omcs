@@ -1,0 +1,16 @@
+import paramiko, os, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+c = paramiko.SSHClient()
+c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+c.connect('102.203.200.71', port=22, username='root', password=os.environ['VPS_PASS'], timeout=30)
+def run(cmd, t=60):
+    print('\n$', cmd[:140])
+    _, o, e = c.exec_command(cmd, timeout=t)
+    print(o.read().decode('utf-8', 'replace')[-3500:])
+    er = e.read().decode('utf-8', 'replace')
+    if er.strip(): print('ERR:', er[-500:])
+run("cat /opt/omcs/.env | sed -E 's/(PASSWORD|SECRET)=.*/\\1=***/' ")
+run("docker exec omcs-db sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c \"select pid,state,wait_event_type,wait_event,now()-query_start as age,left(query,110) q from pg_stat_activity where datname is not null and state<>$$idle$$ order by age desc limit 15;\"'")
+run("docker exec omcs-db sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -c \"select count(*) total, count(*) filter (where state=$$idle in transaction$$) idle_tx, count(*) filter (where wait_event_type=$$Lock$$) locked from pg_stat_activity;\"'")
+run("docker top omcs-db -eo pid,pcpu,etime,args | head -12 | cut -c1-200")
+c.close()

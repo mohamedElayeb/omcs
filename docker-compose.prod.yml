@@ -68,7 +68,7 @@ services:
       - omcs-net
 
   # ──────────────────────────────────────────
-  # Next.js Customer Storefront
+  # Next.js Storefront (E-Commerce)
   # ──────────────────────────────────────────
   omcs-storefront:
     build:
@@ -102,6 +102,7 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./nginx/certs:/etc/nginx/certs:ro
+      - omcs_uploads:/var/www/uploads:ro
     networks:
       - omcs-net
 

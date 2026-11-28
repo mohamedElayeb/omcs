@@ -23,6 +23,7 @@ export class InventoryService {
         const qb = this.invRepo.createQueryBuilder('i')
             .leftJoinAndSelect('i.variant', 'v')
             .leftJoinAndSelect('v.product', 'p')
+            .leftJoinAndSelect('p.category', 'cat')
             .leftJoinAndSelect('i.branch', 'b')
             .where('i.quantity > 0');  // Skip zero-stock for performance
         if (branchId) qb.andWhere('i.branchId = :bid', { bid: branchId });
@@ -302,6 +303,48 @@ export class InventoryService {
             }).catch(e => console.error('Activity log failed:', e.message));
 
             return inv;
+        });
+    }
+
+    // ─── WRITE-OFF (damaged / lost / etc.) ───
+    async writeOff(variantId: string, branchId: string, quantity: number, reason: string, note: string, userId: string) {
+        quantity = Math.floor(Number(quantity));
+        if (!variantId || !branchId || !quantity || quantity <= 0) throw new BadRequestException('Invalid quantity');
+        if (!reason) throw new BadRequestException('Reason is required');
+        return this.dataSource.transaction(async (em) => {
+            const batches = await em.find(Inventory, { where: { variantId, branchId }, order: { createdAt: 'ASC' } as any });
+            const available = batches.reduce((s, b) => s + b.quantity, 0);
+            if (quantity > available) throw new BadRequestException(`Only ${available} available`);
+            let remaining = quantity;
+            let unitCost = 0;
+            for (const b of batches) {
+                if (remaining <= 0) break;
+                if (b.quantity <= 0) continue;
+                const take = Math.min(b.quantity, remaining);
+                if (!unitCost && (b as any).costLydAtPurchase) unitCost = Number((b as any).costLydAtPurchase);
+                b.quantity -= take;
+                remaining -= take;
+                await em.save(Inventory, b);
+            }
+            const totalQty = available - quantity;
+            const fullNote = `[${reason}]${note ? ' ' + note : ''}`;
+            await em.save(StockMovement, em.create(StockMovement, {
+                variantId, branchId, action: StockMovementAction.ADJUSTMENT,
+                quantityChange: -quantity, quantityAfter: totalQty, note: fullNote, performedBy: userId,
+            }));
+            await em.save(StockLedger, em.create(StockLedger, {
+                variantId, branchId, movementType: 'WRITE_OFF', qtyDelta: -quantity, qtyAfter: totalQty,
+                referenceType: 'write_off', note: fullNote, unitCost: unitCost || undefined, createdBy: userId,
+            } as any));
+            this.events.emitInventoryUpdated({ variantId, branchId, quantity: totalQty });
+            const variant = await em.findOne(ProductVariant, { where: { id: variantId }, relations: ['product'] });
+            this.activityLog.log({
+                action: 'WRITE_OFF', entityType: 'inventory', entityId: variantId,
+                description: `تنقيص ${variant?.product?.name || ''} (${variant?.size || variant?.sku}) -${quantity} → ${totalQty} — ${fullNote}`,
+                details: { variantId, sku: variant?.sku, quantity, reason, note, totalAfter: totalQty },
+                userId, branchId,
+            }).catch(e => console.error('Activity log failed:', e.message));
+            return { variantId, branchId, quantity: totalQty };
         });
     }
 

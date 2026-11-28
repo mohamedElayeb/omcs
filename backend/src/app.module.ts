@@ -16,6 +16,8 @@ import { StorefrontModule } from './modules/storefront/storefront.module';
 import { OrdersModule } from './modules/orders/orders.module';
 import { ActivityLogModule } from './modules/activity-log/activity-log.module';
 import { ClosingsModule } from './modules/closings/closings.module';
+import { AuditModule } from './modules/audit/audit.module';
+import { FinanceModule } from './modules/finance/finance.module';
 
 @Module({
   imports: [
@@ -39,6 +41,8 @@ import { ClosingsModule } from './modules/closings/closings.module';
     OrdersModule,
     ActivityLogModule,
     ClosingsModule,
+    AuditModule,
+    FinanceModule,
   ],
 })
 export class AppModule { }

@@ -152,14 +152,17 @@ export class ProductsController {
 
     // Bulk Price Update
     @Post('products/bulk-price-update')
-    @Roles(UserRole.OWNER)
+    @Roles(UserRole.OWNER, UserRole.MANAGER)
     bulkPriceUpdate(@Body() data: any, @CurrentUser() user: any) {
-        return this.service.bulkPriceUpdate(
-            data.percentChange,
-            user.id,
-            { categoryId: data.categoryId, brand: data.brand },
-            data.reason,
-        );
+        return this.service.bulkPriceUpdate(user.id, {
+            percentChange: data.percentChange,
+            fixedSalePrice: data.fixedSalePrice,
+            resetDiscount: data.resetDiscount,
+            categoryId: data.categoryId,
+            brand: data.brand,
+            productIds: data.productIds,
+            reason: data.reason,
+        });
     }
 
     // Price History

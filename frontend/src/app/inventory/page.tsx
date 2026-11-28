@@ -56,6 +56,37 @@ export default function InventoryPage() {
     const [restockQty, setRestockQty] = useState(0);
     const [previewModal, setPreviewModal] = useState<string | null>(null);
     const [stockToast, setStockToast] = useState<string | null>(null);
+    const [alertsOpen, setAlertsOpen] = useState(false);
+    const [writeOff, setWriteOff] = useState<{ variantId: string; branchId: string; sku: string; label: string; max: number } | null>(null);
+    const [woQty, setWoQty] = useState(1);
+    const [woReason, setWoReason] = useState('');
+    const [woNote, setWoNote] = useState('');
+    const [woSaving, setWoSaving] = useState(false);
+    const WO_REASONS = [
+        { key: 'DAMAGED', label: 'تالف', icon: '💔' },
+        { key: 'DEFECT', label: 'عيب تصنيع', icon: '🧵' },
+        { key: 'LOST', label: 'مفقود', icon: '🔍' },
+        { key: 'THEFT', label: 'سرقة', icon: '🚨' },
+        { key: 'SAMPLE', label: 'عينة / هدية', icon: '🎁' },
+        { key: 'COUNT_FIX', label: 'تصحيح جرد', icon: '📋' },
+        { key: 'OTHER', label: 'أخرى', icon: '✏️' },
+    ];
+    const openWriteOff = (d: { variantId: string; branchId: string; sku: string; label: string; max: number }) => {
+        setWriteOff(d); setWoQty(1); setWoReason(''); setWoNote('');
+    };
+    const handleWriteOff = async () => {
+        if (!token || !writeOff || !woReason || woQty < 1) return;
+        if (woReason === 'OTHER' && !woNote.trim()) { toast.error('اكتب السبب'); return; }
+        setWoSaving(true);
+        try {
+            const r = WO_REASONS.find(x => x.key === woReason)?.label || woReason;
+            await inventoryApi.writeOff(token, { variantId: writeOff.variantId, branchId: writeOff.branchId, quantity: woQty, reason: r, note: woNote.trim() || undefined });
+            toast.success(`تم تنقيص ${woQty} — ${r}`);
+            setWriteOff(null);
+            loadData();
+        } catch (err: any) { toast.error(err.message); }
+        finally { setWoSaving(false); }
+    };
 
     const branchId = selectedBranchId || user?.branch?.id;
     const canManage = ['OWNER', 'MANAGER'].includes(user?.role || '');
@@ -71,6 +102,13 @@ export default function InventoryPage() {
         const timer = setTimeout(() => setDebouncedSearch(search), 280);
         return () => clearTimeout(timer);
     }, [search]);
+
+    // Reset restock quantity to 1 when modal opens
+    useEffect(() => {
+        if (showRestock) {
+            setRestockQty(1);
+        }
+    }, [showRestock]);
 
     const loadData = async () => {
         if (!token) return;
@@ -275,9 +313,16 @@ export default function InventoryPage() {
 
             {/* Low Stock Alerts Panel */}
             {lowStockAlerts.length > 0 && stockFilter === 'all' && (
-                <div className="card" style={{ marginBottom: 16, borderInlineStart: '3px solid var(--red)' }}>
-                    <div className="card-title" style={{ marginBottom: 8 }}>⚠️ {t('dashboard.lowStockAlerts')} ({lowStockAlerts.length})</div>
-                    <div className="table-container">
+                <div className="card" style={{ marginBottom: 16, padding: alertsOpen ? undefined : '10px 16px', borderInlineStart: '3px solid var(--gold)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }} onClick={() => setAlertsOpen(o => !o)}>
+                        <span style={{ fontSize: 14, fontWeight: 600 }}>⚠️ {t('dashboard.lowStockAlerts')}</span>
+                        <span className="badge badge-gold">{lowStockAlerts.length}</span>
+                        <span style={{ flex: 1 }} />
+                        <button className="btn btn-secondary btn-sm" onClick={e => { e.stopPropagation(); setStockFilter('lowStock'); }}>عرض المنخفض فقط</button>
+                        <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>{alertsOpen ? '▲ إخفاء' : '▼ عرض'}</span>
+                    </div>
+                    {alertsOpen && (<>
+                    <div className="table-container" style={{ marginTop: 10, maxHeight: 280, overflowY: 'auto' }}>
                         <table>
                             <thead>
                                 <tr style={{ fontSize: 11 }}>
@@ -306,6 +351,7 @@ export default function InventoryPage() {
                             +{lowStockAlerts.length - 15} {t('common.more')}
                         </div>
                     )}
+                    </>)}
                 </div>
             )}
 
@@ -431,10 +477,15 @@ export default function InventoryPage() {
                                                                                 <td style={{ color: 'var(--gold)' }}>{fmt(v.quantity * v.salePrice)}</td>
                                                                                 <td>{isOut ? <span className="badge badge-red">OUT</span> : isLow ? <span className="badge badge-red">LOW</span> : <span className="badge badge-green">OK</span>}</td>
                                                                                 {canManage && (
-                                                                                    <td>
+                                                                                    <td style={{ whiteSpace: 'nowrap' }}>
                                                                                         <button className="btn btn-primary btn-sm"
                                                                                             onClick={() => setShowRestock({ variantId: v.variantId, branchId: group.branchId, sku: v.sku })}>
                                                                                             📦 Restock
+                                                                                        </button>
+                                                                                        <button className="btn btn-secondary btn-sm" style={{ marginInlineStart: 6, color: '#ef4444' }}
+                                                                                            disabled={v.quantity <= 0}
+                                                                                            onClick={() => openWriteOff({ variantId: v.variantId, branchId: group.branchId, sku: v.sku, label: `${group.productName} — ${v.size || v.color || 'STD'}`, max: v.quantity })}>
+                                                                                            ➖ تنقيص
                                                                                         </button>
                                                                                     </td>
                                                                                 )}
@@ -494,10 +545,15 @@ export default function InventoryPage() {
                                             <td style={{ color: 'var(--gold)' }}>{fmt(qty * Number(v.salePrice || 0))}</td>
                                             <td>{isOut ? <span className="badge badge-red">OUT</span> : isLow ? <span className="badge badge-red">LOW</span> : <span className="badge badge-green">OK</span>}</td>
                                             {canManage && (
-                                                <td>
+                                                <td style={{ whiteSpace: 'nowrap' }}>
                                                     <button className="btn btn-primary btn-sm"
                                                         onClick={() => setShowRestock({ variantId: item.variantId, branchId: item.branchId, sku: v.sku })}>
                                                         📦
+                                                    </button>
+                                                    <button className="btn btn-secondary btn-sm" style={{ marginInlineStart: 6, color: '#ef4444' }} title="تنقيص"
+                                                        disabled={qty <= 0}
+                                                        onClick={() => openWriteOff({ variantId: item.variantId, branchId: item.branchId, sku: v.sku, label: `${v.product?.name || ''} — ${v.size || v.color || 'STD'}`, max: qty })}>
+                                                        ➖
                                                     </button>
                                                 </td>
                                             )}
@@ -526,17 +582,76 @@ export default function InventoryPage() {
                                 Branch: {branches.find(b => b.id === showRestock.branchId)?.name || showRestock.branchId}
                             </span>
                         </div>
-                        <div className="form-group">
+                        <div className="form-group" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                             <label className="form-label">{t('common.quantity')}</label>
-                            <input type="number" className="form-input" min={1} value={restockQty || ''}
-                                onChange={e => setRestockQty(Number(e.target.value))}
-                                autoFocus placeholder="Enter quantity" />
+                            <div className="qty-pill-lg">
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                    onClick={() => setRestockQty(prev => Math.max(1, prev - 1))}
+                                    disabled={restockQty <= 1}>−</button>
+                                <input type="number" className="qty-pill-input-lg" min={1} value={restockQty || ''}
+                                    onChange={e => setRestockQty(Number(e.target.value) || 0)}
+                                    autoFocus placeholder="Enter quantity" />
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                    onClick={() => setRestockQty(prev => prev + 1)}>+</button>
+                            </div>
                         </div>
                         <div style={{ display: 'flex', gap: 12, marginTop: 16 }}>
                             <button className="btn btn-secondary" style={{ flex: 1 }}
                                 onClick={() => setShowRestock(null)}>{t('common.cancel')}</button>
                             <button className="btn btn-primary" style={{ flex: 1 }}
                                 onClick={handleRestock} disabled={restockQty <= 0}>📦 Restock</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Write-off Modal */}
+            {writeOff && (
+                <div className="modal-overlay" onClick={() => !woSaving && setWriteOff(null)}>
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 480 }}>
+                        <h2 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>➖ تنقيص من المخزون</h2>
+                        <div style={{ padding: 12, borderRadius: 10, background: 'var(--bg-tertiary)', border: '1px solid var(--border)', marginBottom: 16 }}>
+                            <div style={{ fontWeight: 600 }}>{writeOff.label}</div>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                <span className="badge badge-gold">{writeOff.sku}</span>
+                                <span>{branches.find(b => b.id === writeOff.branchId)?.name}</span>
+                                <span>المتوفر: <b style={{ color: 'var(--text-primary)' }}>{writeOff.max}</b></span>
+                            </div>
+                        </div>
+                        <label className="form-label">السبب *</label>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 8, marginBottom: 16 }}>
+                            {WO_REASONS.map(r => (
+                                <button key={r.key} type="button" onClick={() => setWoReason(r.key)}
+                                    style={{
+                                        padding: '10px 8px', borderRadius: 10, cursor: 'pointer', fontSize: 13, fontWeight: 600,
+                                        border: `1.5px solid ${woReason === r.key ? 'var(--gold)' : 'var(--border)'}`,
+                                        background: woReason === r.key ? 'rgba(212,175,55,0.12)' : 'transparent',
+                                        color: woReason === r.key ? 'var(--gold)' : 'var(--text-primary)', transition: 'all .15s',
+                                    }}>
+                                    <span style={{ marginInlineEnd: 6 }}>{r.icon}</span>{r.label}
+                                </button>
+                            ))}
+                        </div>
+                        <div className="form-group" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                            <label className="form-label">الكمية</label>
+                            <div className="qty-pill-lg">
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }} onClick={() => setWoQty(q => Math.max(1, q - 1))} disabled={woQty <= 1}>−</button>
+                                <input type="number" className="qty-pill-input-lg" min={1} max={writeOff.max} value={woQty || ''}
+                                    onChange={e => setWoQty(Math.min(writeOff.max, Math.max(0, Number(e.target.value) || 0)))} />
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }} onClick={() => setWoQty(q => Math.min(writeOff.max, q + 1))} disabled={woQty >= writeOff.max}>+</button>
+                            </div>
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>بعد التنقيص: <b style={{ color: writeOff.max - woQty === 0 ? '#ef4444' : 'var(--gold)' }}>{writeOff.max - woQty}</b></div>
+                        </div>
+                        <div className="form-group">
+                            <label className="form-label">ملاحظة {woReason === 'OTHER' ? '*' : '(اختياري)'}</label>
+                            <textarea className="form-input" rows={2} value={woNote} onChange={e => setWoNote(e.target.value)} placeholder="مثال: تمزق في الخياطة" />
+                        </div>
+                        <div style={{ display: 'flex', gap: 12, marginTop: 8 }}>
+                            <button className="btn btn-secondary" style={{ flex: 1 }} disabled={woSaving} onClick={() => setWriteOff(null)}>{t('common.cancel')}</button>
+                            <button className="btn btn-primary" style={{ flex: 1, background: '#dc2626', borderColor: '#dc2626' }}
+                                disabled={!woReason || woQty < 1 || woQty > writeOff.max || woSaving} onClick={handleWriteOff}>
+                                {woSaving ? '...' : `تأكيد تنقيص ${woQty}`}
+                            </button>
                         </div>
                     </div>
                 </div>

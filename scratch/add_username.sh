@@ -1,0 +1,1 @@
+docker exec omcs-db psql -U omcs_user -d omcs -c "ALTER TABLE users ADD COLUMN IF NOT EXISTS username varchar(50);" -c "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_username ON users (username);" -c "\d users" | grep -E "username|ALTER|CREATE"

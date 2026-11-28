@@ -1,0 +1,21 @@
+import paramiko, os, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+c = paramiko.SSHClient()
+c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+c.connect('102.203.200.71', port=22, username='root', password=os.environ['VPS_PASS'], timeout=30)
+def run(cmd, t=90):
+    print('\n$', cmd[:150])
+    _, o, e = c.exec_command(cmd, timeout=t)
+    print(o.read().decode('utf-8', 'replace')[-2500:])
+    er = e.read().decode('utf-8', 'replace')
+    if er.strip(): print('ERR:', er[-300:])
+# --- inspect before touching
+run("systemctl cat antiminer.service kworker.service 2>&1 | head -40")
+run("ls -la /root/.xmrig /var/tmp/.sys-* 2>&1 | head -30")
+run("ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -6 | cut -c1-160; pgrep -af 'xmrig|kworker/0:2\\]|\\.sys-' | cut -c1-160")
+run("id alienx; id jack; ls -la /home/alienx /home/jack 2>&1 | head -20; ls /home/*/.ssh 2>&1")
+run("awk '{print $1, $NF}' /root/.ssh/authorized_keys; ssh-keygen -lf /root/.ssh/authorized_keys")
+run("for u in alienx jack ubuntu; do echo == $u; crontab -u $u -l 2>&1 | head -5; done; grep -E '^(sudo|admin)' /etc/group; ls /etc/sudoers.d")
+run("grep -E 'PermitRootLogin|PasswordAuthentication|^Port' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null")
+run("docker ps --format '{{.Names}} {{.Ports}}' | grep -E 'remna|2222'; ss -ltnp | grep 2222 | cut -c1-150")
+c.close()

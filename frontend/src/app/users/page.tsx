@@ -36,8 +36,8 @@ export default function UsersPage() {
     const [showModal, setShowModal] = useState(false);
     const [editingUser, setEditingUser] = useState<any>(null);
     const [form, setForm] = useState({
-        email: '', password: '', fullName: '', role: 'CASHIER', branchId: '',
-        useCustomPerms: false, permissions: [] as string[],
+        email: '', username: '', password: '', fullName: '', role: 'CASHIER', branchId: '',
+        useCustomPerms: false, permissions: [] as string[], overridePin: '',
     });
     const [saving, setSaving] = useState(false);
 
@@ -64,8 +64,8 @@ export default function UsersPage() {
     const openCreate = () => {
         setEditingUser(null);
         setForm({
-            email: '', password: '', fullName: '', role: 'CASHIER', branchId: '',
-            useCustomPerms: false, permissions: [],
+            email: '', username: '', password: '', fullName: '', role: 'CASHIER', branchId: '',
+            useCustomPerms: false, permissions: [], overridePin: '',
         });
         setShowModal(true);
     };
@@ -75,12 +75,14 @@ export default function UsersPage() {
         const hasPerms = u.permissions && u.permissions.length > 0;
         setForm({
             email: u.email || '',
+            username: u.username || '',
             password: '',
             fullName: u.fullName || '',
             role: u.role || 'CASHIER',
             branchId: u.branchId || '',
             useCustomPerms: hasPerms,
             permissions: u.permissions || [],
+            overridePin: u.overridePin || '',
         });
         setShowModal(true);
     };
@@ -119,10 +121,12 @@ export default function UsersPage() {
         try {
             const data: any = {
                 email: form.email,
+                username: form.username.trim() || null,
                 fullName: form.fullName,
                 role: form.role,
                 branchId: form.branchId || undefined,
                 permissions: form.useCustomPerms ? form.permissions : null,
+                overridePin: form.overridePin.trim() || undefined,
             };
             if (form.password) data.password = form.password;
 
@@ -194,7 +198,10 @@ export default function UsersPage() {
                                     return (
                                         <tr key={u.id}>
                                             <td style={{ fontWeight: 600 }}>{u.fullName}</td>
-                                            <td style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--text-muted)' }}>{u.email}</td>
+                                            <td style={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--text-muted)' }}>
+                                                {u.email}
+                                                {u.username && <div style={{ color: 'var(--gold)' }}>@{u.username}</div>}
+                                            </td>
                                             <td>
                                                 <span style={{
                                                     display: 'inline-flex', alignItems: 'center', gap: 4,
@@ -270,6 +277,12 @@ export default function UsersPage() {
                                     placeholder="email@example.com" type="email" />
                             </div>
                             <div>
+                                <label className="form-label">اسم المستخدم (اختياري — للدخول بدل البريد)</label>
+                                <input className="form-input" value={form.username} dir="ltr"
+                                    onChange={e => setForm({ ...form, username: e.target.value.replace(/\s/g, '') })}
+                                    placeholder="username" autoCapitalize="none" spellCheck={false} />
+                            </div>
+                            <div>
                                 <label className="form-label">{editingUser ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء)' : 'كلمة المرور *'}</label>
                                 <input className="form-input" value={form.password}
                                     onChange={e => setForm({ ...form, password: e.target.value })}
@@ -299,6 +312,26 @@ export default function UsersPage() {
                                     </select>
                                 </div>
                             </div>
+
+                            {/* Manager Override PIN */}
+                            {(form.role === 'MANAGER' || form.role === 'OWNER') && (
+                                <div style={{
+                                    padding: '12px 16px',
+                                    background: 'rgba(245,158,11,0.08)',
+                                    border: '1px solid rgba(245,158,11,0.3)',
+                                    borderRadius: 10,
+                                }}>
+                                    <label className="form-label" style={{ color: '#f59e0b', marginBottom: 6 }}>
+                                        🔑 رمز تصريح الخصم (PIN)
+                                    </label>
+                                    <input className="form-input" value={form.overridePin} dir="ltr"
+                                        onChange={e => setForm({ ...form, overridePin: e.target.value.replace(/\D/g, '').slice(0, 10) })}
+                                        placeholder="مثال: 1234" maxLength={10} />
+                                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6 }}>
+                                        يستخدمه المدير لتصريح الخصومات الزائدة عن حد الكاشير — اتركه فارغاً للإبقاء على الرمز الحالي
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Permissions Section */}
                             {form.role !== 'OWNER' && (

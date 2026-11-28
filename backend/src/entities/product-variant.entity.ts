@@ -46,6 +46,9 @@ export class ProductVariant {
     @Column({ name: 'sale_price', type: 'decimal', precision: 12, scale: 3 })
     salePrice: number;
 
+    @Column({ name: 'original_price', type: 'decimal', precision: 12, scale: 3, nullable: true })
+    originalPrice: number;
+
     @Column({
         name: 'margin_percent',
         type: 'decimal',

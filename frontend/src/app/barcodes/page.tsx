@@ -59,6 +59,9 @@ interface LabelConfig {
     showSku: boolean;
     showPrice: boolean;
     showBarcode: boolean;
+    showStoreName: boolean;
+    storeName: string;
+    storeNameFontSize: number;
     nameFontSize: number;
     skuFontSize: number;
     priceFontSize: number;
@@ -93,6 +96,9 @@ const DEFAULT_CONFIG: LabelConfig = {
     showSku: true,
     showPrice: true,
     showBarcode: true,
+    showStoreName: true,
+    storeName: 'outlet master',
+    storeNameFontSize: 7,
     nameFontSize: 8,
     skuFontSize: 7,
     priceFontSize: 10,
@@ -124,9 +130,36 @@ const isBarcodeCompatible = (sku: string): boolean => {
 };
 
 export default function BarcodesPage() {
-    const { token, selectedBranchId } = useAuthStore();
+    const { token, selectedBranchId, branches, setSelectedBranch } = useAuthStore();
     const toast = useToast();
     const { t } = useTranslation();
+    const translatedTemplatePresets = useMemo(() => [
+        {
+            name: t('barcodes.presetClassicTopName'),
+            desc: t('barcodes.presetClassicTopDesc'),
+            config: TEMPLATE_PRESETS[0].config,
+        },
+        {
+            name: t('barcodes.presetPriceFocusName'),
+            desc: t('barcodes.presetPriceFocusDesc'),
+            config: TEMPLATE_PRESETS[1].config,
+        },
+        {
+            name: t('barcodes.presetCompactName'),
+            desc: t('barcodes.presetCompactDesc'),
+            config: TEMPLATE_PRESETS[2].config,
+        },
+        {
+            name: t('barcodes.presetWideBarcodeName'),
+            desc: t('barcodes.presetWideBarcodeDesc'),
+            config: TEMPLATE_PRESETS[3].config,
+        },
+        {
+            name: t('barcodes.presetSkuOnlyName'),
+            desc: t('barcodes.presetSkuOnlyDesc'),
+            config: TEMPLATE_PRESETS[4].config,
+        },
+    ], [t]);
     const [products, setProducts] = useState<any[]>([]);
     const [selected, setSelected] = useState<SelectedProduct[]>([]);
     const [config, setConfig] = useState<LabelConfig>({ ...DEFAULT_CONFIG });
@@ -139,6 +172,11 @@ export default function BarcodesPage() {
     const previewRef = useRef<HTMLDivElement>(null);
     const canvasRefs = useRef<Map<string, HTMLCanvasElement>>(new Map());
 
+    const currentBranch = branches.find(b => b.id === selectedBranchId);
+    const branchName = currentBranch ? currentBranch.name : '';
+
+
+
     const API_URL = process.env.NEXT_PUBLIC_API_URL || (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname}:4000` : 'http://localhost:4000');
     
     const imgSrc = (imageUrl?: string) => {
@@ -150,8 +188,15 @@ export default function BarcodesPage() {
     // Load products or branch inventory
     useEffect(() => {
         if (!token) return;
-        setLoading(true);
+
+        // Auto-select first branch on mount if null and branches loaded
+        if (!selectedBranchId && branches && branches.length > 0) {
+            setSelectedBranch(branches[0].id);
+            return;
+        }
+
         if (selectedBranchId) {
+            setLoading(true);
             inventoryApi.findAll(token, selectedBranchId).then(items => {
                 // Group inventory items by product
                 const productMap = new Map<string, any>();
@@ -179,15 +224,11 @@ export default function BarcodesPage() {
                 setLoading(false);
             });
         } else {
-            productsApi.findAll(token).then(p => {
-                setProducts(p);
-                setLoading(false);
-            }).catch(err => {
-                console.error(err);
-                setLoading(false);
-            });
+            // Do not fetch the entire catalog when selectedBranchId is null
+            setProducts([]);
+            setLoading(false);
         }
-    }, [token, selectedBranchId]);
+    }, [token, selectedBranchId, branches, setSelectedBranch]);
 
     // Render barcode on canvas
     const renderBarcode = useCallback((canvas: HTMLCanvasElement | null, sku: string, heightMm: number, xScale: number) => {
@@ -330,17 +371,51 @@ export default function BarcodesPage() {
     };
 
     // ─── Filter products (grouped by product) ───
-    const q = search.toLowerCase();
-    const filteredGrouped: { product: any; variants: any[] }[] = [];
-    for (const p of products) {
-        const matchingVariants = (p.variants || []).filter((v: any) =>
-            !q || p.name.toLowerCase().includes(q) || v.sku.toLowerCase().includes(q) ||
-            (v.size || '').toLowerCase().includes(q) || (p.brand || '').toLowerCase().includes(q)
-        );
-        if (matchingVariants.length > 0) {
-            filteredGrouped.push({ product: p, variants: matchingVariants });
+    const filteredGrouped = useMemo(() => {
+        const q = search.toLowerCase();
+        const res: { product: any; variants: any[] }[] = [];
+        for (const p of products) {
+            const matchingVariants = (p.variants || []).filter((v: any) =>
+                !q || p.name.toLowerCase().includes(q) || v.sku.toLowerCase().includes(q) ||
+                (v.size || '').toLowerCase().includes(q) || (p.brand || '').toLowerCase().includes(q)
+            );
+            if (matchingVariants.length > 0) {
+                res.push({ product: p, variants: matchingVariants });
+            }
         }
-    }
+        return res;
+    }, [products, search]);
+
+    // ─── Select/Deselect ALL filtered products ───
+    const selectAllFiltered = useCallback(() => {
+        const toAdd: SelectedProduct[] = [];
+        const existingIds = new Set(selected.map(s => s.variantId));
+        for (const { product, variants } of filteredGrouped) {
+            for (const v of variants) {
+                if (!existingIds.has(v.id)) {
+                    toAdd.push({
+                        productName: product.name,
+                        sku: v.sku,
+                        size: v.size || '',
+                        color: v.color || '',
+                        salePrice: roundUp5(Number(v.salePrice)),
+                        variantId: v.id,
+                        copies: 1,
+                    });
+                }
+            }
+        }
+        if (toAdd.length > 0) {
+            setSelected(prev => [...prev, ...toAdd]);
+        }
+    }, [filteredGrouped, selected]);
+
+    const deselectAllFiltered = useCallback(() => {
+        const filteredIds = new Set(
+            filteredGrouped.flatMap(({ variants }) => variants.map((v: any) => v.id))
+        );
+        setSelected(prev => prev.filter(s => !filteredIds.has(s.variantId)));
+    }, [filteredGrouped]);
 
     // ─── Build labels array (with copies) ───
     const labels: SelectedProduct[] = [];
@@ -373,6 +448,19 @@ export default function BarcodesPage() {
                     const label = labels[labelIdx];
 
                     const elements: { type: string; height: number; render: (y: number) => void }[] = [];
+
+                    if (config.showStoreName && config.storeName) {
+                        const textH = config.storeNameFontSize * 0.35;
+                        elements.push({
+                            type: 'store_name',
+                            height: textH,
+                            render: (y) => {
+                                pdf.setFontSize(config.storeNameFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                pdf.text(config.storeName, labelW / 2, y + textH * 0.8, { align: 'center', maxWidth: labelW - 4 });
+                            }
+                        });
+                    }
 
                     if (config.showName && config.namePosition === 'top') {
                         const name = label.productName + (label.size ? ` ${label.size}` : '') + (label.color ? ` ${label.color}` : '');
@@ -504,6 +592,13 @@ export default function BarcodesPage() {
                             const innerW = labelW - config.paddingX * 2;
                             let curY = y + config.paddingY + config.marginTop;
 
+                            if (config.showStoreName && config.storeName) {
+                                pdf.setFontSize(config.storeNameFontSize);
+                                pdf.setFont('helvetica', 'bold');
+                                pdf.text(config.storeName, innerX + innerW / 2, curY + config.storeNameFontSize * 0.35, { align: 'center', maxWidth: innerW });
+                                curY += config.storeNameFontSize * 0.4 + 1;
+                            }
+
                             if (config.showName && config.namePosition === 'top') {
                                 pdf.setFontSize(config.nameFontSize);
                                 pdf.setFont('helvetica', 'bold');
@@ -582,6 +677,10 @@ export default function BarcodesPage() {
         for (const label of labels) {
             const barcodeValue = sanitizeForBarcode(label.sku);
             let inner = '';
+
+            if (config.showStoreName && config.storeName) {
+                inner += `<div style="font-size:${config.storeNameFontSize}pt;font-weight:800;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%;margin-bottom:1px;line-height:1.1;color:#666;">${config.storeName}</div>`;
+            }
 
             const isTopName = config.showName && config.namePosition === 'top';
             const isBottomName = config.showName && config.namePosition === 'bottom';
@@ -676,6 +775,9 @@ export default function BarcodesPage() {
     height: auto;
     transform: none !important;
   }
+  .no-print {
+    display: block;
+  }
   @media print {
     @page {
       size: ${pgW}mm ${pgH}mm;
@@ -683,6 +785,7 @@ export default function BarcodesPage() {
     }
     html, body { width: ${labelW}mm; height: auto; margin: 0; padding: 0; }
     .label-page { width: ${labelW}mm; height: calc(${labelH}mm - 0.8mm); max-height: calc(${labelH}mm - 0.8mm); transform: none !important; }
+    .no-print { display: none !important; }
   }
 ` : `
   @page { margin: 2mm; size: auto; }
@@ -697,6 +800,12 @@ export default function BarcodesPage() {
     margin: 0 auto;
     max-width: 100%;
     height: auto;
+  }
+  .no-print {
+    display: block;
+  }
+  @media print {
+    .no-print { display: none !important; }
   }
 `;
 
@@ -718,7 +827,9 @@ ${bodyContent}
       });
     } catch(e) {}
   });
-  setTimeout(() => { window.print(); }, 500);
+  setTimeout(function() {
+    window.print();
+  }, 300);
 <\/script>
 </body></html>`);
         printWindow.document.close();
@@ -737,28 +848,28 @@ ${bodyContent}
                 {/* ─── Template Presets ─── */}
                 <div className="card" style={{ padding: 14 }}>
                     <div className="card-title" style={{ marginBottom: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>🎨 Template</span>
+                        <span>🎨 {t('barcodes.templatePresets')}</span>
                         <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 400 }}>{t('barcodes.quickLayouts')}</span>
                     </div>
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                        {TEMPLATE_PRESETS.map((t, i) => (
+                        {translatedTemplatePresets.map((tmpl, i) => (
                             <button key={i}
                                 className={`btn btn-sm ${templatePresetIdx === i ? 'btn-primary' : 'btn-secondary'}`}
                                 onClick={() => applyTemplatePreset(i)}
-                                title={t.desc}
+                                title={tmpl.desc}
                                 style={{ fontSize: 11 }}>
-                                {t.name}
+                                {tmpl.name}
                             </button>
                         ))}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 6, fontStyle: 'italic' }}>
-                        {TEMPLATE_PRESETS[templatePresetIdx].desc}
+                        {translatedTemplatePresets[templatePresetIdx]?.desc}
                     </div>
                 </div>
 
                 {/* ─── Label Size ─── */}
                 <div className="card" style={{ padding: 14 }}>
-                    <div className="card-title" style={{ marginBottom: 8 }}>📐 Label Size</div>
+                    <div className="card-title" style={{ marginBottom: 8 }}>📐 {t('barcodes.labelSize')}</div>
                     
                     {/* Thermal Printer Mode Toggle */}
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer', marginBottom: 10, fontWeight: 'bold', color: 'var(--gold)' }}>
@@ -771,74 +882,112 @@ ${bodyContent}
                                     columnsPerRow: active ? 1 : 4
                                 });
                             }} />
-                        ⚡ Thermal Printer Mode
+                        ⚡ {t('barcodes.thermalMode')}
                     </label>
-
+ 
                     {/* Swap Orientation toggle — only visible in thermal mode */}
                     {config.thermalMode && (
                     <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer', marginBottom: 10, color: 'var(--text-secondary)' }}>
                         <input type="checkbox" checked={config.swapOrientation}
                             onChange={e => setConfig({ ...config, swapOrientation: e.target.checked })} />
-                        🔄 Swap Page Orientation <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>(if labels print sideways)</span>
+                        🔄 {t('barcodes.swapOrientation')} <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>{t('barcodes.swapOrientationDesc')}</span>
                     </label>
                     )}
-
+ 
                     <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8 }}>
                         {LABEL_PRESETS.map((p, i) => (
                             <button key={i}
                                 className={`btn btn-sm ${labelPresetIdx === i ? 'btn-primary' : 'btn-secondary'}`}
                                 onClick={() => applyLabelPreset(i)}>
-                                {p.name}
+                                {p.name === 'Custom' ? t('barcodes.custom') : p.name.replace('mm', t('barcodes.mm'))}
                             </button>
                         ))}
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: config.thermalMode ? '1fr 1fr' : 'repeat(auto-fit, minmax(80px, 1fr))', gap: 6 }}>
                         <div>
-                            <label className="form-label" style={{ fontSize: 10 }}>Width (mm)</label>
-                            <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
-                                value={config.width} onChange={e => setConfig({ ...config, width: Number(e.target.value) || 1 })} />
+                            <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.widthMm')}</label>
+                            <div className="qty-pill barcode-qty-pill" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: '2px 6px', borderRadius: 8 }}>
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    onClick={() => setConfig(c => ({ ...c, width: Math.max(1, c.width - 1) }))}>−</button>
+                                <input type="number" className="qty-pill-input" style={{ fontSize: 13, width: '100%', margin: '0 2px' }}
+                                    value={config.width} onChange={e => setConfig({ ...config, width: Math.max(1, Number(e.target.value) || 1) })} />
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    onClick={() => setConfig(c => ({ ...c, width: c.width + 1 }))}>+</button>
+                            </div>
                         </div>
                         <div>
-                            <label className="form-label" style={{ fontSize: 10 }}>Height (mm)</label>
-                            <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
-                                value={config.height} onChange={e => setConfig({ ...config, height: Number(e.target.value) || 1 })} />
+                            <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.heightMm')}</label>
+                            <div className="qty-pill barcode-qty-pill" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: '2px 6px', borderRadius: 8 }}>
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    onClick={() => setConfig(c => ({ ...c, height: Math.max(1, c.height - 1) }))}>−</button>
+                                <input type="number" className="qty-pill-input" style={{ fontSize: 13, width: '100%', margin: '0 2px' }}
+                                    value={config.height} onChange={e => setConfig({ ...config, height: Math.max(1, Number(e.target.value) || 1) })} />
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    onClick={() => setConfig(c => ({ ...c, height: c.height + 1 }))}>+</button>
+                            </div>
                         </div>
-                        <div>
-                            <label className="form-label" style={{ fontSize: 10 }}>Columns</label>
-                            <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
-                                value={config.thermalMode ? 1 : config.columnsPerRow}
-                                disabled={config.thermalMode}
-                                onChange={e => setConfig({ ...config, columnsPerRow: Number(e.target.value) || 1 })} min={1} max={10} />
-                        </div>
+                        {!config.thermalMode && (
+                            <div>
+                                <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.columns')}</label>
+                                <div className="qty-pill barcode-qty-pill" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: '2px 6px', borderRadius: 8 }}>
+                                    <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                        disabled={config.columnsPerRow <= 1}
+                                        onClick={() => setConfig(c => ({ ...c, columnsPerRow: Math.max(1, c.columnsPerRow - 1) }))}>−</button>
+                                    <input type="number" className="qty-pill-input" style={{ fontSize: 13, width: '100%', margin: '0 2px' }}
+                                        value={config.columnsPerRow}
+                                        onChange={e => setConfig({ ...config, columnsPerRow: Math.max(1, Number(e.target.value) || 1) })} min={1} max={10} />
+                                    <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                        disabled={config.columnsPerRow >= 10}
+                                        onClick={() => setConfig(c => ({ ...c, columnsPerRow: Math.min(10, c.columnsPerRow + 1) }))}>+</button>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
 
                 {/* ─── Barcode & Elements ─── */}
                 <div className="card" style={{ padding: 14 }}>
-                    <div className="card-title" style={{ marginBottom: 8 }}>▦ Barcode & Elements</div>
+                    <div className="card-title" style={{ marginBottom: 8 }}>▦ {t('barcodes.barcodeElements')}</div>
 
                     {/* Key barcode controls */}
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
                         <div>
                             <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.barcodeHeight')}</label>
-                            <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
-                                value={config.barcodeHeight} onChange={e => setConfig({ ...config, barcodeHeight: Number(e.target.value) })} min={3} max={30} step={1} />
+                            <div className="qty-pill barcode-qty-pill" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: '2px 6px', borderRadius: 8 }}>
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    disabled={config.barcodeHeight <= 3}
+                                    onClick={() => setConfig(c => ({ ...c, barcodeHeight: Math.max(3, c.barcodeHeight - 1) }))}>−</button>
+                                <input type="number" className="qty-pill-input" style={{ fontSize: 13, width: '100%', margin: '0 2px' }}
+                                    value={config.barcodeHeight} onChange={e => setConfig({ ...config, barcodeHeight: Math.max(3, Math.min(30, Number(e.target.value) || 3)) })} min={3} max={30} step={1} />
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    disabled={config.barcodeHeight >= 30}
+                                    onClick={() => setConfig(c => ({ ...c, barcodeHeight: Math.min(30, c.barcodeHeight + 1) }))}>+</button>
+                            </div>
                         </div>
                         <div>
                             <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.barWidth')}</label>
-                            <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
-                                value={config.barcodeXScale} onChange={e => setConfig({ ...config, barcodeXScale: Number(e.target.value) })} min={0.5} max={3} step={0.1} />
-                            <div style={{ fontSize: 9, color: 'var(--text-muted)', marginTop: 2 }}>0.5=thin → 3.0=thick</div>
+                            <div className="qty-pill barcode-qty-pill" style={{ width: '100%', display: 'flex', justifyContent: 'space-between', padding: '2px 6px', borderRadius: 8 }}>
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    disabled={config.barcodeXScale <= 0.5}
+                                    onClick={() => setConfig(c => ({ ...c, barcodeXScale: Math.max(0.5, Number((c.barcodeXScale - 0.1).toFixed(1))) }))}>−</button>
+                                <input type="number" className="qty-pill-input" style={{ fontSize: 13, width: '100%', margin: '0 2px' }}
+                                    value={config.barcodeXScale} onChange={e => setConfig({ ...config, barcodeXScale: Math.max(0.5, Math.min(3, Number(e.target.value) || 0.5)) })} min={0.5} max={3} step={0.1} />
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 14 }}
+                                    disabled={config.barcodeXScale >= 3}
+                                    onClick={() => setConfig(c => ({ ...c, barcodeXScale: Math.min(3, Number((c.barcodeXScale + 0.1).toFixed(1))) }))}>+</button>
+                            </div>
+                            <div style={{ fontSize: 9, color: 'var(--text-muted)', marginTop: 2 }}>{t('barcodes.barWidthDesc')}</div>
                         </div>
                     </div>
 
                     {/* Toggle elements */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 6 }}>
                         {([
-                            ['showName', '📛 Name'],
-                            ['showBarcode', '▦ Barcode'],
-                            ['showSku', '🏷️ SKU'],
-                            ['showPrice', '💰 Price'],
+                            ['showStoreName', `🏬 ${t('barcodes.storeName') || 'اسم المحل'}`],
+                            ['showName', `📛 ${t('barcodes.name')}`],
+                            ['showBarcode', `▦ ${t('barcodes.barcode')}`],
+                            ['showSku', `🏷️ ${t('barcodes.sku')}`],
+                            ['showPrice', `💰 ${t('barcodes.price')}`],
                         ] as [keyof LabelConfig, string][]).map(([key, label]) => (
                             <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, cursor: 'pointer' }}>
                                 <input type="checkbox" checked={config[key] as boolean}
@@ -847,6 +996,22 @@ ${bodyContent}
                             </label>
                         ))}
                     </div>
+
+                    {/* Store Name Input */}
+                    {config.showStoreName && (
+                        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6, marginBottom: 8 }}>
+                            <div>
+                                <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.storeNameText') || 'اسم المحل'}</label>
+                                <input type="text" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
+                                    value={config.storeName} onChange={e => setConfig({ ...config, storeName: e.target.value })} />
+                            </div>
+                            <div>
+                                <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.storeNameFontSize') || 'حجم الخط'}</label>
+                                <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
+                                    value={config.storeNameFontSize} onChange={e => setConfig({ ...config, storeNameFontSize: Number(e.target.value) || 6 })} min={5} max={16} />
+                            </div>
+                        </div>
+                    )}
 
                     {/* Name position */}
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -861,7 +1026,7 @@ ${bodyContent}
                     {/* Advanced toggle */}
                     <button className="btn btn-secondary btn-sm" style={{ marginTop: 8, width: '100%', justifyContent: 'center', fontSize: 11 }}
                         onClick={() => setShowAdvanced(!showAdvanced)}>
-                        {showAdvanced ? '▲ Hide Fine-Tuning' : '▼ Show Fine-Tuning'}
+                        {showAdvanced ? `▲ ${t('barcodes.hideFineTuning')}` : `▼ ${t('barcodes.showFineTuning')}`}
                     </button>
 
                     {showAdvanced && (
@@ -870,24 +1035,24 @@ ${bodyContent}
                             <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>{t('barcodes.fontSizes')}</div>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginBottom: 8 }}>
                                 <div>
-                                    <label className="form-label" style={{ fontSize: 10 }}>Name</label>
+                                    <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.name')}</label>
                                     <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
                                         value={config.nameFontSize} onChange={e => setConfig({ ...config, nameFontSize: Number(e.target.value) || 6 })} min={5} max={20} />
                                 </div>
                                 <div>
-                                    <label className="form-label" style={{ fontSize: 10 }}>SKU</label>
+                                    <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.sku')}</label>
                                     <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
                                         value={config.skuFontSize} onChange={e => setConfig({ ...config, skuFontSize: Number(e.target.value) || 6 })} min={5} max={16} />
                                 </div>
                                 <div>
-                                    <label className="form-label" style={{ fontSize: 10 }}>Price</label>
+                                    <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.price')}</label>
                                     <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
                                         value={config.priceFontSize} onChange={e => setConfig({ ...config, priceFontSize: Number(e.target.value) || 8 })} min={6} max={24} />
                                 </div>
                             </div>
 
                             {/* Padding & Margins */}
-                            <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>Spacing (mm)</div>
+                            <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>{t('barcodes.spacingMm')}</div>
                             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 6 }}>
                                 <div>
                                     <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.padX')}</label>
@@ -900,12 +1065,12 @@ ${bodyContent}
                                         value={config.paddingY} onChange={e => setConfig({ ...config, paddingY: Number(e.target.value) })} min={0} step={0.5} />
                                 </div>
                                 <div>
-                                    <label className="form-label" style={{ fontSize: 10 }}>M.Top</label>
+                                    <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.marginTopLabel')}</label>
                                     <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
                                         value={config.marginTop} onChange={e => setConfig({ ...config, marginTop: Number(e.target.value) })} min={0} step={0.5} />
                                 </div>
                                 <div>
-                                    <label className="form-label" style={{ fontSize: 10 }}>M.Bot</label>
+                                    <label className="form-label" style={{ fontSize: 10 }}>{t('barcodes.marginBottomLabel')}</label>
                                     <input type="number" className="form-input" style={{ padding: '4px 6px', fontSize: 12 }}
                                         value={config.marginBottom} onChange={e => setConfig({ ...config, marginBottom: Number(e.target.value) })} min={0} step={0.5} />
                                 </div>
@@ -913,10 +1078,26 @@ ${bodyContent}
                         </div>
                     )}
                 </div>
+            </div>
 
-                {/* ─── Product Selector ─── */}
+            {/* ─── Product Selector ─── */}
+            <div className="barcode-product-panel">
                 <div className="card" style={{ padding: 16, flex: 1, minHeight: 450, display: 'flex', flexDirection: 'column' }}>
-                    <div className="card-title" style={{ marginBottom: 10, fontSize: 16 }}>📦 {t('barcodes.selectProducts')} ({selected.length})</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
+                        <div className="card-title" style={{ fontSize: 16, margin: 0 }}>
+                            📦 {t('barcodes.selectProducts')} {branchName ? ` - ${branchName}` : ''} ({selected.length})
+                        </div>
+                        {filteredGrouped.length > 0 && (
+                            <div style={{ display: 'flex', gap: 6 }}>
+                                <button type="button" className="btn btn-sm btn-secondary" onClick={selectAllFiltered} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 6 }}>
+                                    تحديد الكل ({filteredGrouped.reduce((acc, curr) => acc + curr.variants.length, 0)})
+                                </button>
+                                <button type="button" className="btn btn-sm btn-secondary" onClick={deselectAllFiltered} style={{ fontSize: 11, padding: '4px 8px', borderRadius: 6 }}>
+                                    إلغاء التحديد
+                                </button>
+                            </div>
+                        )}
+                    </div>
                     <div className="simple-search" style={{ marginBottom: 10 }}>
                         <div className="simple-search__wrap">
                             <span className="simple-search__icon" style={{ fontSize: 18 }}>🔍</span>
@@ -926,7 +1107,7 @@ ${bodyContent}
                             {search && <button className="simple-search__clear" onClick={() => setSearch('')} type="button" style={{ fontSize: 18, padding: 8 }}>✕</button>}
                         </div>
                     </div>
-                    <div style={{ flex: 1, overflow: 'auto' }}>
+                    <div style={{ flex: 1, overflow: 'auto', paddingRight: 2 }}>
                         {filteredGrouped.map(({ product, variants }) => {
                             const allSelected = variants.every((v: any) => selected.some(s => s.variantId === v.id));
                             const someSelected = variants.some((v: any) => selected.some(s => s.variantId === v.id));
@@ -934,15 +1115,16 @@ ${bodyContent}
                             const isExpanded = expandedGroups.has(product.id);
 
                             return (
-                                <div key={product.id} style={{ marginBottom: 8 }}>
+                                <div key={product.id} style={{ marginBottom: 10 }}>
                                     {/* ── Product Group Header ── */}
                                     <div style={{
                                         display: 'flex', alignItems: 'center', gap: 10,
-                                        padding: '12px 14px', borderRadius: 10, cursor: 'pointer',
-                                        minHeight: 52,
-                                        background: allSelected ? 'rgba(212,175,55,0.15)' : someSelected ? 'rgba(212,175,55,0.07)' : 'var(--bg-tertiary)',
-                                        border: allSelected ? '2px solid var(--gold)' : someSelected ? '2px solid rgba(212,175,55,0.3)' : '2px solid var(--border)',
-                                        transition: 'all 0.15s',
+                                        padding: '12px 14px', borderRadius: 12, cursor: 'pointer',
+                                        minHeight: 64,
+                                        background: allSelected ? 'rgba(212,175,55,0.14)' : someSelected ? 'rgba(212,175,55,0.06)' : 'var(--bg-tertiary)',
+                                        border: allSelected ? '1.5px solid var(--gold)' : someSelected ? '1.5px solid rgba(212,175,55,0.35)' : '1.5px solid var(--border)',
+                                        boxShadow: allSelected ? '0 4px 12px rgba(212,175,55,0.1)' : 'none',
+                                        transition: 'all 0.2s ease',
                                     }}>
                                         <input type="checkbox"
                                             checked={allSelected}
@@ -952,47 +1134,101 @@ ${bodyContent}
                                         
                                         {/* Product Thumbnail */}
                                         <div style={{
-                                            width: 44, height: 44, borderRadius: 6, overflow: 'hidden',
+                                            width: 120, height: 120, borderRadius: 10, overflow: 'hidden',
                                             background: 'var(--bg-primary)', display: 'flex', alignItems: 'center',
-                                            justifyContent: 'center', border: '1px solid var(--border)',
-                                            flexShrink: 0
+                                            justifyContent: 'center', border: '1.5px solid var(--border)',
+                                            flexShrink: 0, boxShadow: '0 4px 10px rgba(0,0,0,0.3)'
                                         }} onClick={() => toggleAllVariants(product)}>
                                             {product.imageUrl ? (
                                                 <img src={imgSrc(product.imageUrl)} alt="" loading="lazy"
                                                     style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                                             ) : (
-                                                <span style={{ fontSize: 16, opacity: 0.3 }}>📦</span>
+                                                <span style={{ fontSize: 48, opacity: 0.35 }}>📦</span>
                                             )}
                                         </div>
 
                                         <div style={{ flex: 1, minWidth: 0 }} onClick={() => toggleAllVariants(product)}>
-                                            <div style={{ fontSize: 15, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                            <div style={{
+                                                fontSize: 15,
+                                                fontWeight: 700,
+                                                lineHeight: 1.3,
+                                                display: '-webkit-box',
+                                                WebkitLineClamp: 2,
+                                                WebkitBoxOrient: 'vertical',
+                                                wordBreak: 'break-word',
+                                                overflow: 'hidden',
+                                                color: 'var(--text-primary)'
+                                            }}>
                                                 {product.name}
                                             </div>
-                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>
-                                                {variants.length} {variants.length === 1 ? 'variant' : 'variants'}
-                                                {someSelected && <span style={{ color: 'var(--gold)', marginInlineStart: 8, fontWeight: 600 }}>✓ {selectedCount} selected</span>}
+                                            
+                                            {/* Category & Brand badges */}
+                                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4, alignItems: 'center' }}>
+                                                {product.category && (
+                                                    <span style={{
+                                                        fontSize: 10,
+                                                        color: 'var(--gold)',
+                                                        background: 'rgba(212,175,55,0.08)',
+                                                        border: '1px solid rgba(212,175,55,0.25)',
+                                                        padding: '1px 6px',
+                                                        borderRadius: 4,
+                                                        fontWeight: 600
+                                                    }}>
+                                                        {product.category.nameAr || product.category.name}
+                                                    </span>
+                                                )}
+                                                {product.brand && (
+                                                    <span style={{
+                                                        fontSize: 10,
+                                                        color: 'var(--text-secondary)',
+                                                        background: 'rgba(255,255,255,0.04)',
+                                                        border: '1px solid rgba(255,255,255,0.08)',
+                                                        padding: '1px 6px',
+                                                        borderRadius: 4,
+                                                        fontWeight: 500
+                                                    }}>
+                                                        {product.brand}
+                                                    </span>
+                                                )}
+                                            </div>
+
+                                            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                <span>{variants.length} {variants.length === 1 ? 'خيارات' : 'خيارات'}</span>
+                                                {someSelected && <span style={{ color: 'var(--gold)', fontWeight: 600 }}>• تم تحديد {selectedCount}</span>}
                                             </div>
                                         </div>
+
                                         {/* Group copies input (when some selected) */}
                                         {someSelected && (
-                                            <input type="number" min={1}
-                                                value={selected.find(s => variants.some((v: any) => v.id === s.variantId))?.copies || 1}
-                                                onChange={e => { e.stopPropagation(); updateAllCopies(product, Number(e.target.value)); }}
-                                                onClick={e => e.stopPropagation()}
-                                                style={{
-                                                    width: 52, padding: '6px 6px', fontSize: 14, textAlign: 'center',
-                                                    background: 'var(--bg-primary)', border: '2px solid var(--border)',
-                                                    borderRadius: 6, color: 'var(--gold)', fontWeight: 700,
-                                                }}
-                                                title="Copies for all variants" />
+                                            <div className="qty-pill" onClick={e => e.stopPropagation()}>
+                                                <button type="button" className="qty-pill-btn"
+                                                    onClick={() => {
+                                                        const currentCopies = selected.find(s => variants.some((v: any) => v.id === s.variantId))?.copies || 1;
+                                                        updateAllCopies(product, Math.max(1, currentCopies - 1));
+                                                    }}
+                                                    disabled={(selected.find(s => variants.some((v: any) => v.id === s.variantId))?.copies || 1) <= 1}>−</button>
+                                                <input type="number"
+                                                    className="qty-pill-input"
+                                                    value={selected.find(s => variants.some((v: any) => v.id === s.variantId))?.copies || 1}
+                                                    onChange={e => updateAllCopies(product, Math.max(1, Number(e.target.value) || 1))}
+                                                    title="عدد النسخ لجميع الخيارات" />
+                                                <button type="button" className="qty-pill-btn"
+                                                    onClick={() => {
+                                                        const currentCopies = selected.find(s => variants.some((v: any) => v.id === s.variantId))?.copies || 1;
+                                                        updateAllCopies(product, currentCopies + 1);
+                                                    }}>+</button>
+                                            </div>
                                         )}
                                         <button onClick={(e) => { e.stopPropagation(); toggleGroup(product.id); }}
                                             style={{
-                                                background: 'var(--bg-secondary)', border: '1px solid var(--border)',
-                                                cursor: 'pointer', fontSize: 16, color: 'var(--text-muted)',
-                                                padding: '6px 10px', borderRadius: 6, minWidth: 36, minHeight: 36,
+                                                background: isExpanded ? 'var(--gold)' : 'var(--bg-secondary)',
+                                                border: '1px solid var(--border)',
+                                                cursor: 'pointer', fontSize: 11,
+                                                color: isExpanded ? '#000' : 'var(--text-muted)',
+                                                padding: '6px', borderRadius: 8, width: 30, height: 30,
                                                 display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                transition: 'all 0.2s',
+                                                flexShrink: 0
                                             }}>
                                             {isExpanded ? '▲' : '▼'}
                                         </button>
@@ -1000,7 +1236,15 @@ ${bodyContent}
 
                                     {/* ── Individual Variants (expanded) ── */}
                                     {isExpanded && (
-                                        <div style={{ paddingInlineStart: 16, marginTop: 4 }}>
+                                        <div style={{
+                                            paddingInlineStart: 12,
+                                            marginTop: 6,
+                                            borderInlineStart: '2px dashed var(--border)',
+                                            marginLeft: 8,
+                                            display: 'flex',
+                                            flexDirection: 'column',
+                                            gap: 4
+                                        }}>
                                             {variants.map((variant: any) => {
                                                 const isSelected = selected.some(s => s.variantId === variant.id);
                                                 const sel = selected.find(s => s.variantId === variant.id);
@@ -1009,38 +1253,61 @@ ${bodyContent}
                                                         display: 'flex', alignItems: 'center', gap: 10,
                                                         padding: '10px 12px', borderRadius: 8, cursor: 'pointer',
                                                         minHeight: 46,
-                                                        background: isSelected ? 'rgba(212,175,55,0.1)' : 'transparent',
-                                                        borderInlineStart: isSelected ? '3px solid var(--gold)' : '3px solid transparent',
-                                                        marginBottom: 4, transition: 'all 0.15s',
-                                                    }}>
+                                                        background: isSelected ? 'rgba(212,175,55,0.08)' : 'rgba(255,255,255,0.01)',
+                                                        border: isSelected ? '1.5px solid rgba(212,175,55,0.3)' : '1.5px solid transparent',
+                                                        transition: 'all 0.15s',
+                                                    }} onClick={() => toggleProduct(product, variant)}>
                                                         <input type="checkbox" checked={isSelected}
                                                             onChange={() => toggleProduct(product, variant)}
-                                                            style={{ width: 20, height: 20, accentColor: 'var(--gold)', flexShrink: 0 }} />
-                                                        <div style={{ flex: 1, minWidth: 0 }} onClick={() => toggleProduct(product, variant)}>
-                                                            <div style={{ fontSize: 14, color: 'var(--text-primary)', fontFamily: 'monospace', lineHeight: 1.4 }}>
-                                                                {variant.sku}
-                                                                {variant.size && <span style={{ color: 'var(--gold)', fontWeight: 600 }}> • {variant.size}</span>}
-                                                                {variant.color && <span style={{ color: 'var(--text-secondary)' }}> / {variant.color}</span>}
+                                                            onClick={e => e.stopPropagation()}
+                                                            style={{ width: 18, height: 18, accentColor: 'var(--gold)', flexShrink: 0 }} />
+                                                        
+                                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                                            <div style={{ fontSize: 13, color: 'var(--text-primary)', fontFamily: 'monospace', fontWeight: 600, letterSpacing: '0.3px', display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                                                                <span>{variant.sku}</span>
+                                                                {variant.size && (
+                                                                    <span style={{ fontSize: 10, background: 'rgba(139, 92, 246, 0.12)', color: 'var(--purple)', border: '1px solid rgba(139, 92, 246, 0.25)', padding: '1px 5px', borderRadius: 4, fontWeight: 700 }}>
+                                                                        {variant.size}
+                                                                    </span>
+                                                                )}
+                                                                {variant.color && (
+                                                                    <span style={{ fontSize: 10, background: 'rgba(255,255,255,0.04)', color: 'var(--text-secondary)', border: '1px solid rgba(255,255,255,0.08)', padding: '1px 5px', borderRadius: 4 }}>
+                                                                        {variant.color}
+                                                                    </span>
+                                                                )}
                                                             </div>
-                                                            <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2, display: 'flex', gap: 10, alignItems: 'center' }}>
-                                                                <span>{fmtPrice(Number(variant.salePrice))} {t('common.lyd')}</span>
+                                                            
+                                                            <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                                                <span style={{ color: 'var(--gold)', fontWeight: 600 }}>{fmtPrice(Number(variant.salePrice))} {t('common.lyd')}</span>
                                                                 {variant.quantity !== undefined && (
-                                                                    <span style={{ color: 'var(--text-secondary)', background: 'rgba(255,255,255,0.05)', padding: '1px 5px', borderRadius: 4, fontSize: 11 }}>
+                                                                    <span style={{
+                                                                        fontSize: 11,
+                                                                        background: variant.quantity > 5 ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)',
+                                                                        color: variant.quantity > 5 ? 'var(--green)' : 'var(--red)',
+                                                                        border: `1.5px solid ${variant.quantity > 5 ? 'rgba(34,197,94,0.25)' : 'rgba(239,68,68,0.25)'}`,
+                                                                        padding: '1px 6px',
+                                                                        borderRadius: 4,
+                                                                        fontWeight: 600
+                                                                    }}>
                                                                         {t('common.quantity') || 'الكمية'}: {variant.quantity}
                                                                     </span>
                                                                 )}
                                                             </div>
                                                         </div>
+
                                                         {isSelected && sel && (
-                                                            <input type="number" min={1} value={sel.copies}
-                                                                onChange={e => updateCopies(variant.id, Number(e.target.value))}
-                                                                onClick={e => e.stopPropagation()}
-                                                                style={{
-                                                                    width: 48, padding: '5px 6px', fontSize: 13, textAlign: 'center',
-                                                                    background: 'var(--bg-tertiary)', border: '2px solid var(--border)',
-                                                                    borderRadius: 6, color: 'var(--text-primary)', fontWeight: 600,
-                                                                }}
-                                                                title="Copies" />
+                                                            <div className="qty-pill" onClick={e => e.stopPropagation()}>
+                                                                <button type="button" className="qty-pill-btn"
+                                                                    onClick={() => updateCopies(variant.id, Math.max(1, (sel.copies || 1) - 1))}
+                                                                    disabled={(sel.copies || 1) <= 1}>−</button>
+                                                                <input type="number"
+                                                                    className="qty-pill-input"
+                                                                    value={sel.copies}
+                                                                    onChange={e => updateCopies(variant.id, Math.max(1, Number(e.target.value) || 1))}
+                                                                    title="عدد النسخ" />
+                                                                <button type="button" className="qty-pill-btn"
+                                                                    onClick={() => updateCopies(variant.id, (sel.copies || 1) + 1)}>+</button>
+                                                            </div>
                                                         )}
                                                     </div>
                                                 );
@@ -1050,11 +1317,15 @@ ${bodyContent}
                                 </div>
                             );
                         })}
-                        {filteredGrouped.length === 0 && (
+                        {!selectedBranchId ? (
+                            <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--gold)', fontSize: 16, fontWeight: 600 }}>
+                                📍 الرجاء اختيار فرع من القائمة العلوية لعرض المنتجات
+                            </div>
+                        ) : filteredGrouped.length === 0 ? (
                             <div style={{ textAlign: 'center', padding: 20, color: 'var(--text-muted)', fontSize: 13 }}>
                                 {t('barcodes.noProducts')}
                             </div>
-                        )}
+                        ) : null}
                     </div>
                 </div>
             </div>
@@ -1064,7 +1335,7 @@ ${bodyContent}
                 {/* Actions bar */}
                 <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                     <div style={{ flex: 1, fontSize: 13, color: 'var(--text-secondary)', minWidth: 0 }}>
-                        {labels.length} label{labels.length !== 1 ? 's' : ''} • {config.width}×{config.height}mm • X-scale {config.barcodeXScale}
+                        {labels.length} {labels.length === 1 ? t('barcodes.labelSingle') : t('barcodes.labelPlural')} • {config.width}×{config.height}{t('barcodes.mm')} • {t('barcodes.xScaleLabel')} {config.barcodeXScale}
                     </div>
                     <button className="btn btn-secondary" onClick={exportPDF}
                         disabled={labels.length === 0 || exporting}
@@ -1104,7 +1375,7 @@ ${bodyContent}
 
                 {/* 1:1 Preview */}
                 <div className="card" style={{ padding: 20, flex: 1, overflow: 'auto' }}>
-                    <div className="card-title" style={{ marginBottom: 12 }}>👁️ 1:1 Preview (actual size at 96dpi)</div>
+                    <div className="card-title" style={{ marginBottom: 12 }}>👁️ {t('barcodes.previewActualSize')}</div>
                     {labels.length === 0 ? (
                         <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
                             <div style={{ fontSize: 32, marginBottom: 8 }}>🏷️</div>
@@ -1137,6 +1408,24 @@ ${bodyContent}
                                     background: '#fff',
                                     boxSizing: 'border-box',
                                 }}>
+                                    {/* Store name */}
+                                    {config.showStoreName && config.storeName && (
+                                        <div style={{
+                                            fontSize: config.storeNameFontSize,
+                                            fontWeight: 800,
+                                            color: '#666',
+                                            textAlign: 'center',
+                                            lineHeight: 1.1,
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                            width: '100%',
+                                            marginBottom: 1,
+                                        }}>
+                                            {config.storeName}
+                                        </div>
+                                    )}
+
                                     {/* Name top */}
                                     {config.showName && config.namePosition === 'top' && (
                                         <div style={{
@@ -1167,7 +1456,7 @@ ${bodyContent}
                                                 }}
                                             />
                                             {!isBarcodeCompatible(label.sku) && (
-                                                <div style={{ fontSize: 6, color: '#cc0000', marginTop: -1 }}>⚠ Non-ASCII SKU</div>
+                                                <div style={{ fontSize: 6, color: '#cc0000', marginTop: -1 }}>{t('barcodes.nonAsciiSku')}</div>
                                             )}
                                         </>
                                     )}
@@ -1193,7 +1482,7 @@ ${bodyContent}
                                             color: '#000',
                                             marginTop: 1,
                                         }}>
-                                            {fmtPrice(label.salePrice)} LYD
+                                            {fmtPrice(label.salePrice)} {t('common.lyd')}
                                         </div>
                                     )}
 

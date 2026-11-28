@@ -1,8 +1,9 @@
 import { Injectable, BadRequestException, ConflictException, NotFoundException, ForbiddenException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, Between } from 'typeorm';
-import { Sale, SaleItem, Inventory, StockMovement, ProductVariant, DeliveryLog, SystemSetting, BankTransferLog, StockLedger } from '../../entities';
-import { StockMovementAction, PaymentMethod, SaleStatus, DeliveryPaidStatus, TransferPaymentStatus, DeliveryOrderStatus } from '../../common/enums';
+import { Sale, SaleItem, Inventory, StockMovement, ProductVariant, DeliveryLog, SystemSetting, BankTransferLog, StockLedger, AuditSession } from '../../entities';
+import { StockMovementAction, PaymentMethod, SaleStatus, DeliveryPaidStatus, TransferPaymentStatus, DeliveryOrderStatus, AuditStatus } from '../../common/enums';
+
 import { User } from '../../entities';
 import { EventsGateway } from '../events/events.gateway';
 import { ActivityLogService } from '../activity-log/activity-log.service';
@@ -66,6 +67,16 @@ export class SalesService {
     }
 
     async createSale(dto: CreateSaleDto, cashier: User) {
+        // Check for active audit session for this branch (POS Lock)
+        const activeAudit = await this.dataSource.getRepository(AuditSession).findOne({
+            where: { branchId: dto.branchId, status: AuditStatus.ACTIVE },
+        });
+        if (activeAudit) {
+            throw new BadRequestException(
+                'البيع متوقف مؤقتاً في هذا الفرع لوجود عملية جرد مستمرة. يرجى الانتظار لحين اعتماد الجرد أو إلغائه من قبل الإدارة'
+            );
+        }
+
         // Idempotency check
         if (dto.idempotencyKey) {
             const existing = await this.saleRepo.findOne({

@@ -114,6 +114,14 @@ export class EventsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         this.server.to('global').emit('product.changed', data);
     }
 
+    emitAuditItemUpdated(data: { sessionId: string; variantId: string; countedQty: number; discrepancy: number; expectedQty: number; isCounted?: boolean }) {
+        this.server.to('global').emit('audit.item.updated', data);
+    }
+
+    emitAuditStatusChanged(data: { sessionId: string; status: string; branchId: string }) {
+        this.server.to('global').emit('audit.status.changed', data);
+    }
+
     getConnectedCount(): number {
         return this.connectedClients.size;
     }

@@ -1,0 +1,18 @@
+import paramiko, os, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+c = paramiko.SSHClient()
+c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+c.connect('102.203.200.71', port=22, username='root', password=os.environ['VPS_PASS'], timeout=30)
+def run(cmd, t=60):
+    print('\n$', cmd[:120])
+    _, o, e = c.exec_command(cmd, timeout=t)
+    print(o.read().decode('utf-8', 'replace')[-2500:])
+    er = e.read().decode('utf-8', 'replace')
+    if er.strip(): print('ERR:', er[-500:])
+run("free -m; swapon --show; vmstat 1 3")
+run("ps aux --sort=-%mem | head -8 | cut -c1-170")
+run("docker system df")
+run("docker logs --tail 15 omcs-frontend 2>&1")
+run("docker logs --tail 15 omcs-backend 2>&1 | cut -c1-200")
+run("curl -s -o /dev/null -w 'front %{http_code} %{time_total}s\\n' http://localhost:4001/login")
+c.close()

@@ -53,23 +53,14 @@ async function seedProduction() {
     // ═══════════════════════════════════════════
     const b1: any = await branchRepo.save(
       branchRepo.create({
-        name: 'السياحية',
-        nameEn: 'Al-Siyahiya',
+        name: 'المخزن الرئيسي',
+        nameEn: 'Main Warehouse',
         address: 'Tripoli, Libya',
         phone: '+218-91-0000001',
       }),
     );
-    const b2: any = await branchRepo.save(
-      branchRepo.create({
-        name: 'النوفليين',
-        nameEn: 'Al-Nawfaliyeen',
-        address: 'Tripoli, Libya',
-        phone: '+218-91-0000002',
-      }),
-    );
     console.log('✅ Branches created');
     console.log(`   📍 ${b1.name} (${b1.nameEn}) — ID: ${b1.id}`);
-    console.log(`   📍 ${b2.name} (${b2.nameEn}) — ID: ${b2.id}`);
 
     // ═══════════════════════════════════════════
     // ─── Passwords ───
@@ -101,7 +92,7 @@ async function seedProduction() {
     console.log(`   🔑 Password: ${ownerPassword}`);
 
     // ═══════════════════════════════════════════
-    // ─── 1 Manager (access all branches, no fixed branch) ───
+    // ─── 1 Manager ───
     // ═══════════════════════════════════════════
     await userRepo.save(
       userRepo.create({
@@ -109,20 +100,20 @@ async function seedProduction() {
         passwordHash: managerHash,
         fullName: 'Manager',
         role: UserRole.MANAGER,
-        // NO branchId — manager can access both branches
+        branchId: b1.id,
         overridePin: '1234',
         maxDiscountPercent: 50,
         maxDiscountValue: 500,
       }),
     );
     console.log('');
-    console.log('✅ Manager account created (access: ALL branches)');
+    console.log('✅ Manager account created');
     console.log(`   👤 Email: manager@omcs.com.ly`);
     console.log(`   🔑 Password: ${managerPassword}`);
     console.log(`   🔐 Override PIN: 1234`);
 
     // ═══════════════════════════════════════════
-    // ─── 4 Cashiers (no fixed branch — pick at login) ───
+    // ─── 4 Cashiers ───
     // ═══════════════════════════════════════════
     const cashiers = [
       { email: 'cashier1@omcs.com.ly', fullName: 'Cashier 1' },
@@ -132,7 +123,7 @@ async function seedProduction() {
     ];
 
     console.log('');
-    console.log('✅ Cashier accounts created (branch: pick at login)');
+    console.log('✅ Cashier accounts created');
 
     for (const c of cashiers) {
       await userRepo.save(
@@ -141,7 +132,7 @@ async function seedProduction() {
           passwordHash: cashierHash,
           fullName: c.fullName,
           role: UserRole.CASHIER,
-          // NO branchId — cashier picks branch when starting shift
+          branchId: b1.id,
           maxDiscountPercent: 10,
           maxDiscountValue: 50,
         }),

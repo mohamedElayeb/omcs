@@ -1,0 +1,17 @@
+347: const handlePauseSession = async () => {
+351: await auditsApi.pause(token, sessionData.id);
+352: toast.success(t('audit.sessionPaused') || 'تم إيقاف الجلسة مؤقتاً وإلغاء قفل الـ POS');
+361: const handleResumeSession = async () => {
+365: await auditsApi.resume(token, sessionData.id);
+366: toast.success(t('audit.sessionResumed') || 'تم استئناف الجلسة وتجميد الـ POS');
+685: case 'PAUSED': return 'badge badge-warning';
+697: case 'PAUSED': return t('audit.statusPaused') || 'متوقف مؤقتاً';
+815: {sessionData.startedAt && <span>📅 {t('common.startedAt') || 'تاريخ البدء'}: <strong>{new Date(sessionData.startedAt).toLocaleString()}</strong></span>}
+834: <button onClick={handlePauseSession} className="btn btn-secondary" disabled={actionLoading} style={{ background: '#3b82f6', borderColor: '#3b82f6', color: '#fff' }}>
+835: ⏸️ {t('audit.pauseSession') || 'توقف مؤقتاً'}
+839: {sessionData.status === 'PAUSED' && (
+840: <button onClick={handleResumeSession} className="btn btn-success" disabled={actionLoading}>
+841: ▶️ {t('audit.resumeSession') || 'استئناف الجرد'}
+854: {(sessionData.status === 'ACTIVE' || sessionData.status === 'PAUSED') && isOwnerOrManager && (
+871: {sessionData.status === 'PAUSED' && (
+877: ⏸️ {t('audit.pausedAuditAlert') || 'الجرد موقوف مؤقتاً حالياً. تم إلغاء قفل المبيعات في نقطة البيع (POS) لهذا الفرع لتسهيل البيع، وسيتوقف تجميد المبيعات مؤقتاً حتى تقوم باستئناف الجرد.'}

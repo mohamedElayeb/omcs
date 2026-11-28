@@ -18,17 +18,23 @@ async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T>
 
     const res = await fetch(`${API_URL}${path}`, { headers, ...rest });
     if (!res.ok) {
-        // Auto-logout on expired / invalid token
-        if (res.status === 401 && typeof window !== 'undefined') {
+        // Auto-logout on expired / invalid token (except for login endpoints)
+        const isAuthEndpoint = path.includes('/auth/login') || path.includes('/auth/verify-pin');
+        if (res.status === 401 && !isAuthEndpoint && typeof window !== 'undefined') {
             localStorage.removeItem('omcs_token');
             localStorage.removeItem('omcs_user');
+            localStorage.removeItem('omcs_selected_branch');
             if (!window.location.pathname.includes('/login')) {
                 window.location.href = '/login';
             }
-            throw new Error('Session expired – redirecting to login');
+            throw new Error('Ø§Ù†ØªÙ‡Øª Ø§Ù„Ø¬Ù„Ø³Ø© â€“ ÙŠØ±Ø¬Ù‰ ØªØ³Ø¬ÙŠÙ„ Ø§Ù„Ø¯Ø®ÙˆÙ„ Ù…Ø¬Ø¯Ø¯Ø§Ù‹');
         }
         const err = await res.json().catch(() => ({ message: res.statusText }));
-        throw new Error(err.message || 'API Error');
+        const msg = err.message || 'API Error';
+        if (msg === 'Invalid credentials' || msg === 'Unauthorized') {
+            throw new Error('Ø¨ÙŠØ§Ù†Ø§Øª Ø§Ù„Ø¯Ø®ÙˆÙ„ ØºÙŠØ± ØµØ­ÙŠØ­Ø©');
+        }
+        throw new Error(msg);
     }
     return res.json();
 }
@@ -135,6 +141,8 @@ export const inventoryApi = {
     alerts: (token: string) => apiFetch<any[]>('/api/inventory/alerts', { token }),
     restock: (token: string, data: any) =>
         apiFetch<any>('/api/inventory/restock', { token, method: 'POST', body: JSON.stringify(data) }),
+    writeOff: (token: string, data: { variantId: string; branchId: string; quantity: number; reason: string; note?: string }) =>
+        apiFetch<any>('/api/inventory/write-off', { token, method: 'POST', body: JSON.stringify(data) }),
     grouped: (token: string, branchId?: string, filters?: Record<string, string | boolean | undefined>) => {
         const params = new URLSearchParams();
         if (branchId) params.set('branchId', branchId);
@@ -158,7 +166,7 @@ export const transfersApi = {
         apiFetch<any>(`/api/inventory/transfers/${id}`, { token }),
     create: (token: string, data: any) =>
         apiFetch<any>('/api/inventory/transfers', { token, method: 'POST', body: JSON.stringify(data) }),
-    // Immediate transfer (Feature D) — default mode
+    // Immediate transfer (Feature D) â€” default mode
     immediate: (token: string, data: any) =>
         apiFetch<any>('/api/inventory/transfers/immediate', { token, method: 'POST', body: JSON.stringify(data) }),
     dispatch: (token: string, id: string) =>
@@ -307,3 +315,47 @@ export const closingsApi = {
         apiFetch<any[]>(`/api/daily-closings${branchId ? `?branchId=${branchId}` : ''}`, { token }),
 };
 
+// Audits
+export const auditsApi = {
+    create: (token: string, data: { branchId: string; name: string }) =>
+        apiFetch<any>('/api/audit/sessions', { token, method: 'POST', body: JSON.stringify(data) }),
+    findAll: (token: string, branchId?: string) =>
+        apiFetch<any[]>(`/api/audit/sessions${branchId ? `?branchId=${branchId}` : ''}`, { token }),
+    findOne: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}`, { token }),
+    start: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/start`, { token, method: 'POST' }),
+    scan: (token: string, id: string, data: { barcode: string; quantity?: number }) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/scan`, { token, method: 'POST', body: JSON.stringify(data) }),
+    updateItemCount: (token: string, id: string, variantId: string, data: { countedQty: number; notes?: string }) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/items/${variantId}`, { token, method: 'PATCH', body: JSON.stringify(data) }),
+    submit: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/submit`, { token, method: 'POST' }),
+    approve: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/approve`, { token, method: 'POST' }),
+    cancel: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/cancel`, { token, method: 'POST' }),
+    pause: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/pause`, { token, method: 'POST' }),
+    resume: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/resume`, { token, method: 'POST' }),
+    getActive: (token: string, branchId: string) =>
+        apiFetch<any>(`/api/audit/sessions/active/${branchId}`, { token }),
+    zeroUncounted: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/zero-uncounted`, { token, method: 'POST' }),
+    matchRemaining: (token: string, id: string) =>
+        apiFetch<any>(`/api/audit/sessions/${id}/match-remaining`, { token, method: 'POST' }),
+};
+
+export const financeApi = {
+    pnl: (token: string, from: string, to: string, branchId?: string) =>
+        apiFetch<any>(`/api/finance/pnl?from=${from}&to=${to}${branchId ? `&branchId=${branchId}` : ''}`, { token }),
+    losses: (token: string, from: string, to: string, branchId?: string) =>
+        apiFetch<any>(`/api/finance/losses?from=${from}&to=${to}${branchId ? `&branchId=${branchId}` : ''}`, { token }),
+    expenses: (token: string, from: string, to: string, branchId?: string) =>
+        apiFetch<any[]>(`/api/finance/expenses?from=${from}&to=${to}${branchId ? `&branchId=${branchId}` : ''}`, { token }),
+    createExpense: (token: string, data: any) =>
+        apiFetch<any>('/api/finance/expenses', { token, method: 'POST', body: JSON.stringify(data) }),
+    deleteExpense: (token: string, id: string) =>
+        apiFetch<any>(`/api/finance/expenses/${id}`, { token, method: 'DELETE' }),
+};

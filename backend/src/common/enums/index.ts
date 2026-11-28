@@ -121,3 +121,12 @@ export enum OrderPaymentStatus {
     CONFIRMED = 'CONFIRMED',
     REJECTED = 'REJECTED',
 }
+
+export enum AuditStatus {
+    DRAFT = 'DRAFT',
+    ACTIVE = 'ACTIVE',
+    PAUSED = 'PAUSED',
+    SUBMITTED = 'SUBMITTED',
+    APPROVED = 'APPROVED',
+    CANCELLED = 'CANCELLED',
+}

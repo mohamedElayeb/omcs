@@ -10,7 +10,7 @@ import uuid
 
 VPS_HOST = "102.203.200.71"
 VPS_USER = "root"
-VPS_PASS = "Omcs@2025Secure!"
+VPS_PASS = __import__('os').environ['VPS_PASS']
 OM_TOKEN = "Bearer eyJhbGciOiJodHRwOi8vd3d3LnczLm9yZy8yMDAxLzA0L3htbGRzaWctbW9yZSNobWFjLXNoYTI1NiIsInR5cCI6IkpXVCJ9.eyJVc2VySWQiOiIxIiwiVXNlclJvbGVJZCI6IjMwMDEiLCJVc2VyU3RvcmFnZUlkIjoiMTAwMSIsImV4cCI6MTgwMjk2NTA1NiwiaXNzIjoiaHR0cHM6Ly9zdG9yZS50ZXBvY2xvdGhpbmcubHkiLCJhdWQiOiJodHRwczovL3N0b3JlLnRlcG9jbG90aGluZy5seSJ9.AND40ronM0Jv7SGBWPtaVMiWtMQdg_L3uC6_fDTmz6Q"
 
 def esc(s):
@@ -134,8 +134,10 @@ def main():
             
             # Unique SKU
             final_sku = sku
-            if sku in used_skus:
-                final_sku = f"{sku}_{str(uuid.uuid4())[:4]}"
+            n = 2
+            while final_sku in used_skus:
+                final_sku = f"{sku}_{n}"
+                n += 1
             used_skus.add(final_sku)
             
             sku_lower = final_sku.lower()

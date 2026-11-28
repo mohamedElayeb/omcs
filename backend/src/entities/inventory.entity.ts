@@ -4,6 +4,8 @@ import {
 } from 'typeorm';
 import { ProductVariant } from './product-variant.entity';
 import { Branch } from './branch.entity';
+import { AuditSession } from './audit-session.entity';
+
 
 /**
  * Inventory row = one batch of stock at one branch.
@@ -60,4 +62,11 @@ export class Inventory {
 
     @UpdateDateColumn({ name: 'updated_at' })
     updatedAt: Date;
+
+    @Column({ name: 'audit_session_id', nullable: true })
+    auditSessionId: string;
+
+    @ManyToOne(() => AuditSession, { nullable: true })
+    @JoinColumn({ name: 'audit_session_id' })
+    auditSession: AuditSession;
 }

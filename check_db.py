@@ -1,37 +1,18 @@
-"""Check what barcodes look like in the DB vs what the scanner reads"""
-import paramiko
-import sys
+import paramiko, os, sys
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+c = paramiko.SSHClient()
+c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+c.connect('102.203.200.71', username='root', password=os.environ['VPS_PASS'], timeout=20)
 
-ssh = paramiko.SSHClient()
-ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-ssh.connect("102.203.200.71", username="root", password="Omcs@2025Secure!", timeout=30)
+def run(cmd):
+    _, o, e = c.exec_command(cmd, timeout=60)
+    out = o.read().decode('utf-8', 'replace')
+    err = e.read().decode('utf-8', 'replace')
+    if out.strip(): print(out)
+    if err.strip(): print('ERR:', err[:300])
 
-# Check sample SKUs and see if they have barcodes
-sin, sout, serr = ssh.exec_command(
-    'docker exec omcs-db psql -U omcs_user -d omcs -c '
-    '"SELECT pv.sku, pv.barcode, p.name FROM product_variants pv JOIN products p ON p.id = pv.product_id WHERE pv.barcode IS NOT NULL AND pv.barcode != \'\' LIMIT 15;"',
-    timeout=15
-)
-print("=== SKUs with barcodes ===")
-print(sout.read().decode('utf-8', errors='replace'))
-
-# Also check columns
-sin, sout, serr = ssh.exec_command(
-    'docker exec omcs-db psql -U omcs_user -d omcs -c '
-    '"SELECT column_name FROM information_schema.columns WHERE table_name = \'product_variants\' ORDER BY ordinal_position;"',
-    timeout=15
-)
-print("=== Variant columns ===")
-print(sout.read().decode('utf-8', errors='replace'))
-
-# Sample SKUs
-sin, sout, serr = ssh.exec_command(
-    'docker exec omcs-db psql -U omcs_user -d omcs -c '
-    '"SELECT sku, size, p.name FROM product_variants pv JOIN products p ON p.id = pv.product_id LIMIT 10;"',
-    timeout=15
-)
-print("=== Sample SKUs ===")
-print(sout.read().decode('utf-8', errors='replace'))
-
-ssh.close()
+run("docker exec omcs-db psql -U postgres -c '\\du' 2>&1 | head -20")
+run("docker exec omcs-db psql -U postgres -c '\\l' 2>&1 | head -20")
+run("cat /opt/omcs/.env 2>/dev/null | grep -iE 'POSTGRES|DB_' | head -10")
+run("grep -iE 'POSTGRES|DB_' /opt/omcs/docker-compose.prod.yml 2>/dev/null | head -15")
+c.close()

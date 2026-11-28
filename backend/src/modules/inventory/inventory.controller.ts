@@ -49,6 +49,12 @@ export class InventoryController {
         return this.service.restock(data.variantId, data.branchId, data.quantity, user.id, costData);
     }
 
+    @Post('write-off')
+    @Roles(UserRole.OWNER, UserRole.MANAGER)
+    writeOff(@Body() data: any, @CurrentUser() user: User) {
+        return this.service.writeOff(data.variantId, data.branchId, data.quantity, data.reason, data.note, user.id);
+    }
+
     @Get('valuation')
     @Roles(UserRole.OWNER, UserRole.MANAGER)
     getValuation(@Query('branchId') branchId: string) {

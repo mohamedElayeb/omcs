@@ -558,15 +558,19 @@ export default function ReturnsPage() {
                                                             </td>
                                                             <td>
                                                                 {isSelected && (
-                                                                    <input
-                                                                        type="number" min={1} max={available}
-                                                                        className="form-input" style={{ width: 60, padding: '4px 6px', textAlign: 'center', fontSize: 13 }}
-                                                                        value={selData.qty}
-                                                                        onChange={e => {
-                                                                            const v = Math.min(Math.max(1, parseInt(e.target.value) || 1), available);
-                                                                            updateItemField(item.saleItemId, 'qty', v);
-                                                                        }}
-                                                                    />
+                                                                    <div className="qty-pill">
+                                                                        <button type="button" className="qty-pill-btn" onClick={() => updateItemField(item.saleItemId, 'qty', selData.qty - 1)} disabled={selData.qty <= 1}>−</button>
+                                                                        <input
+                                                                            type="number"
+                                                                            className="qty-pill-input"
+                                                                            value={selData.qty}
+                                                                            onChange={e => {
+                                                                                const v = Math.min(Math.max(1, parseInt(e.target.value) || 1), available);
+                                                                                updateItemField(item.saleItemId, 'qty', v);
+                                                                            }}
+                                                                        />
+                                                                        <button type="button" className="qty-pill-btn" onClick={() => updateItemField(item.saleItemId, 'qty', selData.qty + 1)} disabled={selData.qty >= available}>+</button>
+                                                                    </div>
                                                                 )}
                                                             </td>
                                                             <td>

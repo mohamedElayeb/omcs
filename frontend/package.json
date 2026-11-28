@@ -17,6 +17,7 @@
     "@types/react": "^18.2.66",
     "@types/react-dom": "^18.2.22",
     "framer-motion": "^12.34.0",
+    "html5-qrcode": "^2.3.8",
     "idb": "^8.0.3",
     "jsbarcode": "^3.12.3",
     "jspdf": "^2.5.1",

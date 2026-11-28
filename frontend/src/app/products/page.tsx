@@ -92,9 +92,10 @@ export default function ProductsPage() {
     const [stockFilter, setStockFilter] = useState<'all' | 'inStock' | 'lowStock' | 'outOfStock'>('all');
     const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
     const [showCreate, setShowCreate] = useState(false);
-    const [newProduct, setNewProduct] = useState({ name: '', nameAr: '', brand: '', categoryId: '' });
+    const [newProduct, setNewProduct] = useState({ name: '', nameAr: '', brand: '', categoryId: '', supplierCode: '' });
     const [variants, setVariants] = useState<VariantRow[]>([]);
     const [creating, setCreating] = useState(false);
+    const [wizardStep, setWizardStep] = useState(1); // 1=Info, 2=Variants, 3=Pricing
 
     // Edit product state
     const [editProduct, setEditProduct] = useState<any>(null);
@@ -112,6 +113,60 @@ export default function ProductsPage() {
     const [previewModal, setPreviewModal] = useState<string | null>(null);
     // Carousel index per product card
     const [cardImageIndex, setCardImageIndex] = useState<Record<string, number>>({});
+
+    // ── Bulk Discount State ──
+    const [showBulkDiscount, setShowBulkDiscount] = useState(false);
+    const [bulkSelectMode, setBulkSelectMode] = useState(false);
+    const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
+    const [bulkDiscountType, setBulkDiscountType] = useState<'percent' | 'fixed' | 'reset'>('percent');
+    const [bulkDiscountValue, setBulkDiscountValue] = useState('');
+    const [bulkDiscountScope, setBulkDiscountScope] = useState<'all' | 'category' | 'selected'>('all');
+    const [bulkDiscountReason, setBulkDiscountReason] = useState('');
+    const [bulkDiscountLoading, setBulkDiscountLoading] = useState(false);
+
+    const toggleSelectProduct = (id: string) => {
+        setSelectedProductIds(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id); else next.add(id);
+            return next;
+        });
+    };
+    const selectAllVisible = () => setSelectedProductIds(new Set(filteredProducts.map((p: any) => p.id)));
+    const clearSelection = () => { setSelectedProductIds(new Set()); setBulkSelectMode(false); };
+
+    const applyBulkDiscount = async () => {
+        if (!token) return;
+        if (bulkDiscountType !== 'reset' && !bulkDiscountValue) {
+            toast.error('أدخل القيمة أولاً');
+            return;
+        }
+        const val = Number(bulkDiscountValue);
+        if (bulkDiscountType === 'percent' && (val <= -100 || val > 100)) {
+            toast.error('النسبة يجب أن تكون بين -100 و 100');
+            return;
+        }
+        setBulkDiscountLoading(true);
+        try {
+            const payload: any = { reason: bulkDiscountReason || undefined };
+            if (bulkDiscountType === 'percent') payload.percentChange = val;
+            else if (bulkDiscountType === 'fixed') payload.fixedSalePrice = val;
+            else payload.resetDiscount = true;
+
+            if (bulkDiscountScope === 'category' && categoryFilter) payload.categoryId = categoryFilter;
+            if (bulkDiscountScope === 'selected') payload.productIds = Array.from(selectedProductIds);
+
+            const result = await productsApi.bulkPriceUpdate(token, payload);
+            toast.success(`✅ تم تحديث ${result.updated} variant بنجاح`);
+            setShowBulkDiscount(false);
+            setBulkDiscountValue('');
+            setBulkSelectMode(false);
+            setSelectedProductIds(new Set());
+            loadData();
+        } catch (e: any) {
+            toast.error(e.message || 'خطأ في التحديث');
+        }
+        setBulkDiscountLoading(false);
+    };
 
     // Generator state
     const [genMode, setGenMode] = useState<GeneratorMode>('pick');
@@ -523,6 +578,7 @@ export default function ProductsPage() {
             const created = await productsApi.create(token, {
                 ...newProduct,
                 nameAr: newProduct.name,
+                supplierCode: newProduct.supplierCode || undefined,
                 imageUrl,
                 variants: variants.map(v => {
                     // Compute LYD from USD at submission time
@@ -568,7 +624,7 @@ export default function ProductsPage() {
     };
 
     const resetForm = () => {
-        setNewProduct({ name: '', nameAr: '', brand: '', categoryId: '' });
+        setNewProduct({ name: '', nameAr: '', brand: '', categoryId: '', supplierCode: '' });
         setVariants([]);
         setMatrixSizes(''); setMatrixColors('');
         setRangeFrom(''); setRangeTo(''); setRangeStep('1'); setRangeColors('');
@@ -577,6 +633,7 @@ export default function ProductsPage() {
         setErrors([]);
         setImageFiles([]); setImagePreviews([]);
         setPurchaseDate(new Date().toISOString().slice(0, 10));
+        setWizardStep(1);
     };
 
     // ─── EDIT PRODUCT ───
@@ -607,10 +664,17 @@ export default function ProductsPage() {
                 if (v._isNew) {
                     await productsApi.addVariant(token, editProduct.id, {
                         sku: v.sku, size: v.size, color: v.color,
-                        costPrice: v.costPrice || 0, salePrice: v.salePrice || 0,
+                        costPrice: Number(v.costPrice) || 0,
+                        salePrice: Number(v.salePrice) || 0,
+                        originalPrice: Number(v.originalPrice) || 0,
                     });
                 } else {
-                    await productsApi.updateVariant(token, v.id, { size: v.size });
+                    await productsApi.updateVariant(token, v.id, {
+                        size: v.size,
+                        costPrice: Number(v.costPrice) || 0,
+                        salePrice: Number(v.salePrice) || 0,
+                        originalPrice: Number(v.originalPrice) || 0,
+                    });
                 }
             }
             setEditProduct(null);
@@ -652,6 +716,9 @@ export default function ProductsPage() {
         totalQty: number;
         lowStock: boolean;
         variantCount: number;
+        hasDiscount: boolean;
+        maxOriginal: number;
+        minCurrent: number;
         raw: any;
     }
 
@@ -659,17 +726,23 @@ export default function ProductsPage() {
         return filteredProducts.map((p: any) => {
             const vs = p.variants || [];
             const allPrices = vs.map((v: any) => Number(v.salePrice)).filter((n: number) => n > 0);
+            const allOriginals = vs.map((v: any) => Number(v.originalPrice || v.salePrice)).filter((n: number) => n > 0);
             const uniquePrices = [...new Set(allPrices)] as number[];
             const allMargins = vs.map((v: any) => Number(v.profitMargin || 0).toFixed(1));
             const uniqueMargins = [...new Set(allMargins)] as string[];
             const sizes: string[] = vs.map((v: any) => v.size).filter(Boolean);
             const totalQty = vs.reduce((s: number, v: any) => s + getVariantStock(v.id), 0);
-            const lowStock = totalQty > 0 && totalQty <= 1;
+            const lowStock = totalQty > 0 && totalQty <= 5;
             const marginAvg = allMargins.length > 0 ? allMargins.reduce((s: number, m: string) => s + Number(m), 0) / allMargins.length : 0;
+
+            // Price display: show min current price + max original price if different
+            const minCurrent = uniquePrices.length > 0 ? Math.min(...uniquePrices) : 0;
+            const maxOriginal = allOriginals.length > 0 ? Math.max(...allOriginals) : 0;
+            const hasDiscount = maxOriginal > 0 && minCurrent > 0 && maxOriginal > minCurrent;
 
             let priceDisplay = '—';
             if (uniquePrices.length === 1) priceDisplay = `${fmt(uniquePrices[0])}`;
-            else if (uniquePrices.length > 1) priceDisplay = `${fmt(Math.min(...uniquePrices))} – ${fmt(Math.max(...uniquePrices))}`;
+            else if (uniquePrices.length > 1) priceDisplay = `${fmt(minCurrent)}–${fmt(Math.max(...uniquePrices))}`;
 
             let marginDisplay = '—';
             if (uniqueMargins.length === 1) marginDisplay = `${uniqueMargins[0]}%`;
@@ -696,6 +769,9 @@ export default function ProductsPage() {
                 totalQty,
                 lowStock,
                 variantCount: vs.length,
+                hasDiscount,
+                maxOriginal,
+                minCurrent,
                 raw: p,
             };
         });
@@ -790,8 +866,64 @@ export default function ProductsPage() {
                         >☰</button>
                     </div>
                     <button className="btn btn-primary" onClick={() => { resetForm(); setShowCreate(true); }}>{t('products.newProduct')}</button>
+                    {/* Bulk Discount Button */}
+                    <button
+                        className="btn btn-secondary"
+                        onClick={() => { setBulkDiscountScope('all'); setShowBulkDiscount(true); }}
+                        style={{
+                            background: 'rgba(245,158,11,0.15)',
+                            border: '1px solid rgba(245,158,11,0.4)',
+                            color: '#f59e0b', fontWeight: 700,
+                        }}
+                    >
+                        ⚡ تخفيضات جماعية
+                    </button>
+                    {/* Select mode toggle */}
+                    <button
+                        className="btn btn-secondary"
+                        onClick={() => { setBulkSelectMode(!bulkSelectMode); setSelectedProductIds(new Set()); }}
+                        style={{
+                            background: bulkSelectMode ? 'rgba(245,158,11,0.3)' : 'var(--bg-secondary)',
+                            border: bulkSelectMode ? '1px solid #f59e0b' : '1px solid var(--border)',
+                            color: bulkSelectMode ? '#f59e0b' : 'var(--text-muted)',
+                            fontWeight: 700, fontSize: 12,
+                        }}
+                    >
+                        {bulkSelectMode ? '✕ إلغاء التحديد' : '☑ تحديد منتجات'}
+                    </button>
                 </div>
             </div>
+
+            {/* ── Bulk Select Floating Bar ── */}
+            {bulkSelectMode && (
+                <div style={{
+                    position: 'sticky', top: 10, zIndex: 100,
+                    background: 'rgba(245,158,11,0.95)', backdropFilter: 'blur(12px)',
+                    borderRadius: 12, padding: '10px 16px',
+                    display: 'flex', alignItems: 'center', gap: 12,
+                    boxShadow: '0 4px 20px rgba(0,0,0,0.3)',
+                    marginBottom: 12, color: '#000',
+                }}>
+                    <span style={{ fontWeight: 700, fontSize: 14 }}>
+                        ✓ {selectedProductIds.size} منتج محدد
+                    </span>
+                    <button className="btn btn-sm" onClick={selectAllVisible}
+                        style={{ background: 'rgba(0,0,0,0.15)', color: '#000', fontSize: 11, padding: '3px 10px' }}>
+                        تحديد الكل ({filteredProducts.length})
+                    </button>
+                    <button className="btn btn-sm" onClick={() => {
+                        setBulkDiscountScope('selected');
+                        setShowBulkDiscount(true);
+                    }}
+                        style={{ background: '#000', color: '#f59e0b', fontWeight: 700, fontSize: 12, padding: '4px 14px' }}>
+                        ⚡ تطبيق تخفيض على المحددين
+                    </button>
+                    <button className="btn btn-sm" onClick={clearSelection}
+                        style={{ marginInlineStart: 'auto', background: 'rgba(0,0,0,0.2)', color: '#000', fontSize: 11 }}>
+                        ✕ إلغاء التحديد
+                    </button>
+                </div>
+            )}
 
             {/* ═══════════ GRID VIEW ═══════════ */}
             {viewMode === 'grid' && (
@@ -804,7 +936,29 @@ export default function ProductsPage() {
                         </div>
                     )}
                     {productModels.map(pm => (
-                        <div key={pm.id} className="product-card" onClick={() => openEdit(pm.raw)}>
+                        <div key={pm.id} className="product-card"
+                            style={{
+                                outline: selectedProductIds.has(pm.id) ? '2px solid #f59e0b' : undefined,
+                                position: 'relative',
+                            }}
+                            onClick={() => {
+                                if (bulkSelectMode) { toggleSelectProduct(pm.id); return; }
+                                openEdit(pm.raw);
+                            }}
+                        >
+                            {/* Select checkbox (bulk mode) */}
+                            {bulkSelectMode && (
+                                <div style={{
+                                    position: 'absolute', top: 8, right: 8, zIndex: 10,
+                                    width: 22, height: 22, borderRadius: 6,
+                                    background: selectedProductIds.has(pm.id) ? '#f59e0b' : 'rgba(0,0,0,0.5)',
+                                    border: '2px solid #f59e0b',
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    fontSize: 13, color: '#000', fontWeight: 900,
+                                }}>
+                                    {selectedProductIds.has(pm.id) ? '✓' : ''}
+                                </div>
+                            )}
                             {/* Image Carousel */}
                             <div className="product-card__image">
                                 {(() => {
@@ -875,9 +1029,23 @@ export default function ProductsPage() {
 
                                 {/* Price + Margin */}
                                 <div className="product-card__price-row">
-                                    <span className="product-card__price">
-                                        {pm.priceDisplay} <small>{t('common.lyd')}</small>
-                                    </span>
+                                    {pm.hasDiscount ? (
+                                        <span style={{ display: 'flex', alignItems: 'baseline', gap: 5 }}>
+                                            <span style={{
+                                                fontSize: 11, color: 'var(--text-muted)',
+                                                textDecoration: 'line-through',
+                                            }}>
+                                                {fmt(pm.maxOriginal)}
+                                            </span>
+                                            <span className="product-card__price" style={{ color: '#22c55e' }}>
+                                                {fmt(pm.minCurrent)} <small>{t('common.lyd')}</small>
+                                            </span>
+                                        </span>
+                                    ) : (
+                                        <span className="product-card__price">
+                                            {pm.priceDisplay} <small>{t('common.lyd')}</small>
+                                        </span>
+                                    )}
                                     {pm.marginDisplay !== '—' && (
                                         <span className={`product-card__margin ${pm.marginAvg < 15 ? 'product-card__margin--low' : ''}`}>
                                             {pm.marginDisplay}
@@ -917,11 +1085,66 @@ export default function ProductsPage() {
                     <div className="table-container">
                         <table>
                             <thead>
-                                <tr><th style={{ width: 52 }}></th><th>{t('products.th.product')}</th><th>{t('products.th.brand')}</th><th>{t('products.th.category')}</th><th>{t('products.th.sizes')}</th><th>{t('products.th.price')}</th><th>{t('products.th.margin')}</th><th style={{ width: 60 }}></th></tr>
+                                <tr>
+                                    <th style={{ width: 36, textAlign: 'center' }}>
+                                        {/* Select-all checkbox */}
+                                        <div onClick={() => {
+                                            if (selectedProductIds.size === filteredProducts.length) {
+                                                setSelectedProductIds(new Set());
+                                            } else {
+                                                selectAllVisible();
+                                                setBulkSelectMode(true);
+                                            }
+                                        }} style={{
+                                            width: 18, height: 18, borderRadius: 5, margin: 'auto',
+                                            border: '2px solid #f59e0b', cursor: 'pointer',
+                                            background: selectedProductIds.size > 0 ? '#f59e0b' : 'transparent',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                            fontSize: 11, color: '#000', fontWeight: 900,
+                                        }}>
+                                            {selectedProductIds.size > 0 ? '✓' : ''}
+                                        </div>
+                                    </th>
+                                    <th style={{ width: 52 }}></th>
+                                    <th>{t('products.th.product')}</th>
+                                    <th>{t('products.th.brand')}</th>
+                                    <th>{t('products.th.category')}</th>
+                                    <th>{t('products.th.sizes')}</th>
+                                    <th>{t('products.th.price')}</th>
+                                    <th>{t('products.th.margin')}</th>
+                                    <th style={{ width: 60 }}></th>
+                                </tr>
                             </thead>
                             <tbody>
-                                {productModels.map(pm => (
-                                    <tr key={pm.id} style={{ cursor: 'pointer' }} onClick={() => openEdit(pm.raw)}>
+                                {productModels.map(pm => {
+                                    const isSelected = selectedProductIds.has(pm.id);
+                                    return (
+                                    <tr key={pm.id}
+                                        style={{
+                                            cursor: 'pointer',
+                                            background: isSelected ? 'rgba(245,158,11,0.08)' : undefined,
+                                            outline: isSelected ? '1px solid rgba(245,158,11,0.4)' : undefined,
+                                            transition: 'background 0.15s',
+                                        }}
+                                        onClick={() => {
+                                            if (bulkSelectMode) { toggleSelectProduct(pm.id); return; }
+                                            openEdit(pm.raw);
+                                        }}
+                                    >
+                                        {/* Checkbox cell */}
+                                        <td onClick={e => { e.stopPropagation(); toggleSelectProduct(pm.id); setBulkSelectMode(true); }}
+                                            style={{ textAlign: 'center', width: 36, padding: '0 4px' }}>
+                                            <div style={{
+                                                width: 18, height: 18, borderRadius: 5, margin: 'auto',
+                                                border: `2px solid ${isSelected ? '#f59e0b' : 'var(--border)'}`,
+                                                background: isSelected ? '#f59e0b' : 'transparent',
+                                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                fontSize: 11, color: '#000', fontWeight: 900,
+                                                transition: 'all 0.15s', cursor: 'pointer',
+                                            }}>
+                                                {isSelected ? '✓' : ''}
+                                            </div>
+                                        </td>
                                         <td>
                                             <div style={{
                                                 width: 44, height: 44, borderRadius: 8, overflow: 'hidden',
@@ -965,7 +1188,8 @@ export default function ProductsPage() {
                                                 style={{ padding: '4px 10px', fontSize: 11 }}>✏️ {t('products.editAction')}</button>
                                         </td>
                                     </tr>
-                                ))}
+                                    );
+                                })}
                                 {productModels.length === 0 && (
                                     <tr><td colSpan={8} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 40 }}>{t('products.noProducts')}</td></tr>
                                 )}
@@ -976,667 +1200,611 @@ export default function ProductsPage() {
             )}
 
             {/* ═══════════ CREATE PRODUCT MODAL ═══════════ */}
+            {/* ═══════════ CREATE PRODUCT WIZARD ═══════════ */}
             {showCreate && (
                 <div className="modal-overlay" onClick={() => setShowCreate(false)}>
-                    <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 920, maxHeight: '90vh', overflow: 'auto' }}>
-                        <h2>{t('products.newProductTitle')}</h2>
-
-                        {/* Product Info + Image Upload in top row */}
-                        <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-                            {/* Image Drop Zone — multi-image */}
-                            <div style={{ flex: '0 0 200px' }}>
-                                <label className="form-label">{t('products.productImages')}</label>
-                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-                                    {imagePreviews.map((prev, idx) => (
-                                        <div key={idx} style={{ position: 'relative', width: 72, height: 72, borderRadius: 8, overflow: 'hidden', border: '1px solid var(--border)' }}>
-                                            <img src={prev} alt={`Preview ${idx + 1}`} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                            <button onClick={() => {
-                                                setImageFiles(f => f.filter((_, i) => i !== idx));
-                                                setImagePreviews(p => p.filter((_, i) => i !== idx));
-                                            }} style={{
-                                                position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.6)',
-                                                color: '#fff', border: 'none', borderRadius: '50%', width: 18, height: 18,
-                                                fontSize: 10, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            }}>✕</button>
-                                            {idx === 0 && <span style={{ position: 'absolute', bottom: 2, left: 2, background: 'var(--gold)', color: '#000', fontSize: 8, padding: '1px 4px', borderRadius: 4, fontWeight: 700 }}>PRIMARY</span>}
-                                        </div>
-                                    ))}
-                                    {/* Add more button */}
-                                    <div
-                                        onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}
-                                        onClick={() => fileInputRef.current?.click()}
-                                        style={{
-                                            width: 72, height: 72, borderRadius: 8,
-                                            border: `2px dashed ${dragActive ? 'var(--gold)' : 'var(--border)'}`,
-                                            background: dragActive ? 'rgba(212,175,55,0.08)' : 'var(--bg-tertiary)',
-                                            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                                            cursor: 'pointer', transition: 'all 0.2s',
-                                        }}>
-                                        <span style={{ fontSize: 20, opacity: 0.4 }}>+</span>
-                                        <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>Add</span>
-                                    </div>
-                                </div>
-                                <input ref={fileInputRef} type="file" accept=".jpg,.jpeg,.png,.webp" hidden multiple
-                                    onChange={e => {
-                                        if (e.target.files) {
-                                            Array.from(e.target.files).forEach(f => handleImageSelect(f));
-                                        }
-                                    }} />
-                                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{t('products.imageFormatMax')}</span>
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{
+                        maxWidth: 760, width: '96vw', maxHeight: '92vh',
+                        overflow: 'hidden', display: 'flex', flexDirection: 'column', padding: 0,
+                    }}>
+                        {/* ── Wizard Header ── */}
+                        <div style={{
+                            padding: '20px 24px 0', background: 'var(--card)',
+                            borderBottom: '1px solid var(--border)',
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+                                <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800 }}>📦 منتج جديد</h2>
+                                <button onClick={() => setShowCreate(false)} style={{
+                                    background: 'none', border: 'none', fontSize: 20,
+                                    cursor: 'pointer', color: 'var(--text-muted)', lineHeight: 1,
+                                }}>✕</button>
                             </div>
-
-                            {/* Product Fields */}
-                            <div style={{ flex: 1, minWidth: 280 }}>
-                                <div className="form-group" style={{ marginBottom: 16 }}>
-                                    <label className="form-label">{t('products.productName')}</label>
-                                    <input className="form-input" value={newProduct.name}
-                                        onChange={e => setNewProduct({ ...newProduct, name: e.target.value })}
-                                        placeholder="مثال: تيشيرت Vaganza" />
-                                </div>
-                                <div className="grid-2">
-                                    <div className="form-group">
-                                        <label className="form-label">الماركة</label>
-                                        <input className="form-input" value={newProduct.brand}
-                                            onChange={e => setNewProduct({ ...newProduct, brand: e.target.value })}
-                                            placeholder="مثال: Vaganza" />
-                                    </div>
-                                    <div className="form-group">
-                                        <label className="form-label">الفئة</label>
-                                        <select className="form-input" value={newProduct.categoryId}
-                                            onChange={e => handleCategoryChange(e.target.value)}>
-                                            <option value="">{t('products.selectCategoryOption')}</option>
-                                            {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                                        </select>
-                                    </div>
-                                </div>
+                            {/* Step indicator */}
+                            <div style={{ display: 'flex', gap: 0, marginBottom: -1 }}>
+                                {[['1', 'معلومات المنتج'], ['2', 'المقاسات والألوان'], ['3', 'الأسعار والمخزون']].map(([n, label], i) => {
+                                    const step = i + 1;
+                                    const active = wizardStep === step;
+                                    const done = wizardStep > step;
+                                    return (
+                                        <div key={n} onClick={() => { if (done || (step === 2 && newProduct.name)) setWizardStep(step); }}
+                                            style={{
+                                                flex: 1, textAlign: 'center', padding: '8px 4px 10px',
+                                                borderBottom: active ? '2px solid var(--gold)' : '2px solid transparent',
+                                                cursor: done ? 'pointer' : 'default', transition: 'all .2s',
+                                                opacity: !active && !done ? 0.5 : 1,
+                                            }}>
+                                            <span style={{
+                                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                                width: 24, height: 24, borderRadius: '50%', fontSize: 12, fontWeight: 700,
+                                                marginBottom: 4, marginInlineEnd: 6,
+                                                background: done ? '#22c55e' : active ? 'var(--gold)' : 'var(--border)',
+                                                color: done || active ? '#000' : 'var(--text-muted)',
+                                            }}>{done ? '✓' : n}</span>
+                                            <span style={{ fontSize: 12, fontWeight: active ? 700 : 400, color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}>{label}</span>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         </div>
 
-                        {/* ─── BULK VARIANT GENERATOR ─── */}
-                        <div style={{ marginTop: 24, padding: 16, background: 'var(--bg-tertiary)', borderRadius: 12, border: '1px solid var(--border)' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                                <span style={{ fontWeight: 700, fontSize: 15 }}>🏭 مولد المتغيرات المجمعة</span>
-                                <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                                    {(['pick', 'matrix', 'range', 'paste'] as GeneratorMode[]).map(m => (
-                                        <button key={m} onClick={() => setGenMode(m)}
-                                            className={`btn btn-sm ${genMode === m ? 'btn-primary' : 'btn-secondary'}`}>
-                                            {m === 'pick' ? '👆 اختيار سريع' : m === 'matrix' ? '🔢 مصفوفة' : m === 'range' ? '📏 نطاق' : '📋 لصق'}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
+                        {/* ── Scrollable Content ── */}
+                        <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
 
-                            {genMode === 'pick' && (
-                                <div>
-                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
-                                        اختر فئة، ثم انقر على المقاسات ليتم تحديدها. كل مقاس يمثل متغير مستقل.
-                                    </p>
-                                    {/* Preset category tabs */}
-                                    <div style={{ display: 'flex', gap: 4, marginBottom: 10 }}>
-                                        {(Object.keys(SIZE_PRESETS) as SizePresetKey[]).map(key => (
-                                            <button key={key}
-                                                onClick={() => { setPickPreset(key); setPickedSizes(new Set()); }}
-                                                className={`btn btn-sm ${pickPreset === key ? 'btn-primary' : 'btn-secondary'}`}
-                                                style={{ fontSize: 12 }}>
-                                                {SIZE_PRESETS[key].label}
+                            {/* ════ STEP 1: Product Info ════ */}
+                            {wizardStep === 1 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                                    <div>
+                                        <label className="form-label" style={{ marginBottom: 8, display: 'block' }}>📷 صور المنتج</label>
+                                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                                            {imagePreviews.map((prev, idx) => (
+                                                <div key={idx} style={{ position: 'relative', width: 80, height: 80, borderRadius: 10, overflow: 'hidden', border: '2px solid var(--border)' }}>
+                                                    <img src={prev} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                    <button onClick={() => { setImageFiles(f => f.filter((_, i) => i !== idx)); setImagePreviews(p => p.filter((_, i) => i !== idx)); }}
+                                                        style={{ position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.65)', color: '#fff', border: 'none', borderRadius: '50%', width: 20, height: 20, fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>✕</button>
+                                                    {idx === 0 && <span style={{ position: 'absolute', bottom: 2, left: 2, background: 'var(--gold)', color: '#000', fontSize: 8, padding: '1px 4px', borderRadius: 4, fontWeight: 700 }}>رئيسية</span>}
+                                                </div>
+                                            ))}
+                                            <div onDrop={handleDrop} onDragOver={handleDragOver} onDragLeave={handleDragLeave}
+                                                onClick={() => fileInputRef.current?.click()}
+                                                style={{
+                                                    width: 80, height: 80, borderRadius: 10,
+                                                    border: `2px dashed ${dragActive ? 'var(--gold)' : 'var(--border)'}`,
+                                                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                                                    cursor: 'pointer', fontSize: 11, color: 'var(--text-muted)', background: 'var(--bg)',
+                                                    transition: 'all .2s',
+                                                }}>
+                                                <span style={{ fontSize: 22 }}>+</span>
+                                                <span>إضافة صورة</span>
+                                            </div>
+                                            <input type="file" ref={fileInputRef} style={{ display: 'none' }} accept="image/*" multiple onChange={e => { Array.from(e.target.files || []).forEach(handleImageSelect); e.target.value = ''; }} />
+                                        </div>
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                                        <div style={{ gridColumn: 'span 2' }}>
+                                            <label className="form-label">اسم المنتج *</label>
+                                            <input className="form-input" value={newProduct.name} placeholder="مثال: Zara Jacket Men"
+                                                onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))}
+                                                style={{ fontSize: 15 }} autoFocus />
+                                        </div>
+                                        <div>
+                                            <label className="form-label">الماركة / البراند</label>
+                                            <input className="form-input" value={newProduct.brand} placeholder="مثال: Nike, Zara"
+                                                onChange={e => setNewProduct(p => ({ ...p, brand: e.target.value }))} />
+                                        </div>
+                                        <div>
+                                            <label className="form-label">الفئة</label>
+                                            <select className="form-input" value={newProduct.categoryId} onChange={e => handleCategoryChange(e.target.value)}>
+                                                <option value="">— اختر فئة —</option>
+                                                {categories.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                            </select>
+                                        </div>
+                                        <div style={{ gridColumn: 'span 2' }}>
+                                            <label className="form-label">🏷️ كود المورد</label>
+                                            <input className="form-input" value={newProduct.supplierCode}
+                                                placeholder="الكود الذي يأتي مع البضاعة (اختياري)"
+                                                onChange={e => setNewProduct(p => ({ ...p, supplierCode: e.target.value }))} />
+                                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>للمرجعية مع المورد فقط — لا يُستخدم في الباركود</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* ════ STEP 2: Sizes & Colors ════ */}
+                            {wizardStep === 2 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        {(['pick', 'matrix', 'range', 'paste'] as GeneratorMode[]).map(m => (
+                                            <button key={m} className={`btn btn-sm ${genMode === m ? 'btn-primary' : 'btn-secondary'}`}
+                                                onClick={() => setGenMode(m)}>
+                                                {m === 'pick' ? '👆 اختيار سريع' : m === 'matrix' ? '🔢 مصفوفة' : m === 'range' ? '📏 نطاق' : '📋 لصق'}
                                             </button>
                                         ))}
                                     </div>
-                                    {/* Size toggle buttons */}
-                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
-                                        {SIZE_PRESETS[pickPreset].sizes.map(size => {
-                                            const active = pickedSizes.has(size);
-                                            return (
-                                                <button key={size}
-                                                    onClick={() => togglePickSize(size)}
-                                                    style={{
-                                                        padding: '6px 14px',
-                                                        borderRadius: 8,
-                                                        border: active ? '2px solid var(--gold)' : '2px solid var(--border)',
-                                                        background: active ? 'rgba(212, 175, 55, 0.15)' : 'var(--bg-secondary)',
-                                                        color: active ? 'var(--gold)' : 'var(--text-secondary)',
-                                                        fontWeight: active ? 700 : 500,
-                                                        fontSize: 13,
-                                                        cursor: 'pointer',
-                                                        transition: 'all 0.15s',
-                                                        minWidth: 42,
-                                                        textAlign: 'center',
-                                                    }}>
-                                                    {size}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                    {/* Select all / Clear for sizes */}
-                                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 12 }}>
-                                        <button className="btn btn-secondary btn-sm" onClick={pickAll} style={{ fontSize: 11 }}>✅ الكل</button>
-                                        <button className="btn btn-secondary btn-sm" onClick={pickNone} style={{ fontSize: 11 }}>✕ مسح</button>
-                                    </div>
 
-                                    {/* ── Color Picker ── */}
-                                    <div style={{ marginBottom: 12 }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                            <label className="form-label" style={{ marginBottom: 0 }}>الألوان (اختياري)</label>
-                                            <div style={{ display: 'flex', gap: 4 }}>
-                                                <button className="btn btn-secondary btn-sm" onClick={pickAllColors} style={{ fontSize: 10, padding: '2px 8px' }}>✅ الكل</button>
-                                                <button className="btn btn-secondary btn-sm" onClick={pickNoColors} style={{ fontSize: 10, padding: '2px 8px' }}>✕ مسح</button>
-                                            </div>
-                                        </div>
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                                            {COLOR_PRESETS.map(c => {
-                                                const active = pickedColors.has(c.name);
-                                                return (
-                                                    <button key={c.name}
-                                                        onClick={() => togglePickColor(c.name)}
-                                                        style={{
-                                                            padding: '5px 12px',
-                                                            borderRadius: 8,
-                                                            border: active ? '2px solid var(--gold)' : '2px solid var(--border)',
-                                                            background: active ? 'rgba(212, 175, 55, 0.15)' : 'var(--bg-secondary)',
-                                                            color: active ? 'var(--gold)' : 'var(--text-secondary)',
-                                                            fontWeight: active ? 700 : 500,
-                                                            fontSize: 12,
-                                                            cursor: 'pointer',
-                                                            transition: 'all 0.15s',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            gap: 6,
-                                                        }}>
-                                                        <span style={{
-                                                            width: 14, height: 14, borderRadius: '50%',
-                                                            background: c.hex,
-                                                            border: c.name === 'White' ? '1px solid #ccc' : '1px solid transparent',
-                                                            flexShrink: 0,
-                                                        }} />
-                                                        {c.name}
+                                    {genMode === 'pick' && (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                {(Object.keys(SIZE_PRESETS) as SizePresetKey[]).map(key => (
+                                                    <button key={key} className={`btn btn-sm ${pickPreset === key ? 'btn-primary' : 'btn-secondary'}`}
+                                                        onClick={() => { setPickPreset(key); setPickedSizes(new Set()); }}>
+                                                        {SIZE_PRESETS[key].label}
                                                     </button>
-                                                );
-                                            })}
-                                        </div>
-                                        {/* Custom color input for unlisted colors */}
-                                        <input className="form-input" value={pickColors}
-                                            onChange={e => setPickColors(e.target.value)}
-                                            placeholder="ألوان إضافية: Teal, Coral, ..."
-                                            style={{ fontSize: 12, padding: '6px 10px' }} />
-                                    </div>
-
-                                    {/* Summary */}
-                                    {pickedSizes.size > 0 && (
-                                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 8, padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: 8, border: '1px solid var(--border)' }}>
-                                            📐 المقاسات: <strong style={{ color: 'var(--gold)' }}>{Array.from(pickedSizes).join(', ')}</strong>
-                                            {(pickedColors.size > 0 || pickColors) && (
-                                                <><br />🎨 الألوان: <strong style={{ color: 'var(--gold)' }}>
-                                                    {[...Array.from(pickedColors), ...parseSeparated(pickColors).filter(c => !pickedColors.has(c))].join(', ')}
-                                                </strong></>
-                                            )}
-                                            <br />
-                                            {'→ '}
-                                            <strong style={{ color: 'var(--text-primary)' }}>
-                                                {pickedSizes.size * Math.max(1, [...Array.from(pickedColors), ...parseSeparated(pickColors).filter(c => !pickedColors.has(c))].length)} متغير
-                                            </strong>
-                                        </div>
-                                    )}
-                                    <button className="btn btn-primary btn-sm" onClick={generateFromPick}
-                                        disabled={pickedSizes.size === 0}
-                                        style={{ width: '100%', justifyContent: 'center', padding: '10px 16px', fontSize: 14 }}>
-                                        ⚡ توليد {pickedSizes.size * Math.max(1, [...Array.from(pickedColors), ...parseSeparated(pickColors).filter(c => !pickedColors.has(c))].length)} من المتغيرات
-                                    </button>
-                                </div>
-                            )}
-
-                            {genMode === 'matrix' && (
-                                <div>
-                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
-                                        أدخل المقاسات والألوان مفصولة بفواصل أو مسافات. التقاطع بين المقاس واللون ينشئ متغيراً.
-                                    </p>
-                                    <div style={{ marginBottom: 12 }}>
-                                        <div className="form-group">
-                                            <label className="form-label">المقاسات *</label>
-                                            <input className="form-input" value={matrixSizes}
-                                                onChange={e => setMatrixSizes(e.target.value)}
-                                                placeholder="S, M, L, XL  or  40, 41, 42, 43" style={{ fontSize: 13 }} />
-                                        </div>
-                                    </div>
-                                    <div style={{ marginBottom: 12 }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                            <label className="form-label" style={{ marginBottom: 0 }}>الألوان (اختياري)</label>
-                                            <div style={{ display: 'flex', gap: 4 }}>
-                                                <button className="btn btn-secondary btn-sm" onClick={pickAllColors} style={{ fontSize: 10, padding: '2px 8px' }}>✅ الكل</button>
-                                                <button className="btn btn-secondary btn-sm" onClick={pickNoColors} style={{ fontSize: 10, padding: '2px 8px' }}>✕ مسح</button>
+                                                ))}
                                             </div>
-                                        </div>
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                                            {COLOR_PRESETS.map(c => {
-                                                const active = pickedColors.has(c.name);
-                                                return (
-                                                    <button key={c.name}
-                                                        onClick={() => togglePickColor(c.name)}
-                                                        style={{
-                                                            padding: '5px 12px',
-                                                            borderRadius: 8,
-                                                            border: active ? '2px solid var(--gold)' : '2px solid var(--border)',
-                                                            background: active ? 'rgba(212, 175, 55, 0.15)' : 'var(--bg-secondary)',
-                                                            color: active ? 'var(--gold)' : 'var(--text-secondary)',
-                                                            fontWeight: active ? 700 : 500,
-                                                            fontSize: 12,
-                                                            cursor: 'pointer',
-                                                            transition: 'all 0.15s',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            gap: 6,
-                                                        }}>
-                                                        <span style={{
-                                                            width: 14, height: 14, borderRadius: '50%',
-                                                            background: c.hex,
-                                                            border: c.name === 'White' ? '1px solid #ccc' : '1px solid transparent',
-                                                            flexShrink: 0,
-                                                        }} />
-                                                        {c.name}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                        <input className="form-input" value={matrixColors}
-                                            onChange={e => setMatrixColors(e.target.value)}
-                                            placeholder="ألوان إضافية (كتابة): Teal, Coral, ..."
-                                            style={{ fontSize: 12, padding: '6px 10px' }} />
-                                    </div>
-                                    <button className="btn btn-primary btn-sm" onClick={generateMatrix}>⚡ توليد المتغيرات</button>
-                                </div>
-                            )}
-
-                            {genMode === 'range' && (
-                                <div>
-                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
-                                        توليد المقاسات من خلال نطاق أرقام.
-                                    </p>
-                                    <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-                                        <div className="form-group" style={{ marginBottom: 0, flex: '0 0 100px' }}>
-                                            <label className="form-label">من</label>
-                                            <input type="number" className="form-input" value={rangeFrom}
-                                                onChange={e => setRangeFrom(e.target.value)} placeholder="36" />
-                                        </div>
-                                        <div className="form-group" style={{ marginBottom: 0, flex: '0 0 100px' }}>
-                                            <label className="form-label">إلى</label>
-                                            <input type="number" className="form-input" value={rangeTo}
-                                                onChange={e => setRangeTo(e.target.value)} placeholder="46" />
-                                        </div>
-                                        <div className="form-group" style={{ marginBottom: 0, flex: '0 0 80px' }}>
-                                            <label className="form-label">الخطوة</label>
-                                            <input type="number" className="form-input" value={rangeStep}
-                                                onChange={e => setRangeStep(e.target.value)} placeholder="1" />
-                                        </div>
-                                    </div>
-                                    <div style={{ marginBottom: 12 }}>
-                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                                            <label className="form-label" style={{ marginBottom: 0 }}>الألوان (اختياري)</label>
-                                            <div style={{ display: 'flex', gap: 4 }}>
-                                                <button className="btn btn-secondary btn-sm" onClick={pickAllColors} style={{ fontSize: 10, padding: '2px 8px' }}>✅ الكل</button>
-                                                <button className="btn btn-secondary btn-sm" onClick={pickNoColors} style={{ fontSize: 10, padding: '2px 8px' }}>✕ مسح</button>
+                                            <div>
+                                                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                                                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>المقاسات:</span>
+                                                    <button className="btn btn-sm btn-secondary" onClick={pickAll} style={{ fontSize: 11 }}>الكل</button>
+                                                    <button className="btn btn-sm btn-secondary" onClick={pickNone} style={{ fontSize: 11 }}>مسح</button>
+                                                </div>
+                                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                    {SIZE_PRESETS[pickPreset].sizes.map(size => {
+                                                        const sel = pickedSizes.has(size);
+                                                        return (
+                                                            <button key={size} onClick={() => togglePickSize(size)}
+                                                                style={{
+                                                                    padding: '5px 12px', borderRadius: 8, border: '1px solid',
+                                                                    borderColor: sel ? 'var(--gold)' : 'var(--border)',
+                                                                    background: sel ? 'var(--gold)' : 'var(--card)',
+                                                                    color: sel ? '#000' : 'var(--text-secondary)',
+                                                                    fontWeight: sel ? 700 : 400, fontSize: 13, cursor: 'pointer', transition: 'all .15s',
+                                                                }}>{size}</button>
+                                                        );
+                                                    })}
+                                                </div>
                                             </div>
+                                            <div>
+                                                <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                                                    <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)' }}>الألوان (اختياري):</span>
+                                                    <button className="btn btn-sm btn-secondary" onClick={pickAllColors} style={{ fontSize: 11 }}>الكل</button>
+                                                    <button className="btn btn-sm btn-secondary" onClick={pickNoColors} style={{ fontSize: 11 }}>مسح</button>
+                                                </div>
+                                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                                    {COLOR_PRESETS.map(c => {
+                                                        const sel = pickedColors.has(c.name);
+                                                        return (
+                                                            <button key={c.name} onClick={() => togglePickColor(c.name)} title={c.nameAr}
+                                                                style={{
+                                                                    display: 'flex', alignItems: 'center', gap: 4,
+                                                                    padding: '4px 10px', borderRadius: 20, border: '2px solid',
+                                                                    borderColor: sel ? 'var(--gold)' : 'var(--border)',
+                                                                    background: sel ? 'var(--gold)22' : 'var(--card)',
+                                                                    cursor: 'pointer', fontSize: 12, transition: 'all .15s',
+                                                                }}>
+                                                                <span style={{ width: 12, height: 12, borderRadius: '50%', background: c.hex, border: '1px solid #ccc', flexShrink: 0 }} />
+                                                                {c.nameAr}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                            <button className="btn btn-primary" onClick={generateFromPick}
+                                                disabled={pickedSizes.size === 0} style={{ alignSelf: 'flex-start' }}>
+                                                ➕ إضافة {pickedSizes.size} مقاس{pickedColors.size > 0 ? ` × ${pickedColors.size} لون` : ''}
+                                            </button>
                                         </div>
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
-                                            {COLOR_PRESETS.map(c => {
-                                                const active = pickedColors.has(c.name);
-                                                return (
-                                                    <button key={c.name}
-                                                        onClick={() => togglePickColor(c.name)}
-                                                        style={{
-                                                            padding: '5px 12px',
-                                                            borderRadius: 8,
-                                                            border: active ? '2px solid var(--gold)' : '2px solid var(--border)',
-                                                            background: active ? 'rgba(212, 175, 55, 0.15)' : 'var(--bg-secondary)',
-                                                            color: active ? 'var(--gold)' : 'var(--text-secondary)',
-                                                            fontWeight: active ? 700 : 500,
-                                                            fontSize: 12,
-                                                            cursor: 'pointer',
-                                                            transition: 'all 0.15s',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            gap: 6,
-                                                        }}>
-                                                        <span style={{
-                                                            width: 14, height: 14, borderRadius: '50%',
-                                                            background: c.hex,
-                                                            border: c.name === 'White' ? '1px solid #ccc' : '1px solid transparent',
-                                                            flexShrink: 0,
-                                                        }} />
-                                                        {c.name}
-                                                    </button>
-                                                );
-                                            })}
+                                    )}
+
+                                    {genMode === 'matrix' && (
+                                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                            <div><label className="form-label">المقاسات (فاصل بفاصلة)</label><input className="form-input" value={matrixSizes} placeholder="S, M, L, XL" onChange={e => setMatrixSizes(e.target.value)} /></div>
+                                            <div><label className="form-label">الألوان (فاصل بفاصلة)</label><input className="form-input" value={matrixColors} placeholder="Black, White" onChange={e => setMatrixColors(e.target.value)} /></div>
+                                            <button className="btn btn-primary" style={{ gridColumn: 'span 2', justifyContent: 'center' }} onClick={generateMatrix}>➕ توليد</button>
                                         </div>
-                                        <input className="form-input" value={rangeColors}
-                                            onChange={e => setRangeColors(e.target.value)}
-                                            placeholder="ألوان إضافية (كتابة): Teal, Coral, ..."
-                                            style={{ fontSize: 12, padding: '6px 10px' }} />
+                                    )}
+
+                                    {genMode === 'range' && (
+                                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr) 1fr', gap: 10 }}>
+                                            <div><label className="form-label">من</label><input className="form-input" type="number" value={rangeFrom} onChange={e => setRangeFrom(e.target.value)} /></div>
+                                            <div><label className="form-label">إلى</label><input className="form-input" type="number" value={rangeTo} onChange={e => setRangeTo(e.target.value)} /></div>
+                                            <div><label className="form-label">الخطوة</label><input className="form-input" type="number" value={rangeStep} onChange={e => setRangeStep(e.target.value)} /></div>
+                                            <div><label className="form-label">الألوان</label><input className="form-input" value={rangeColors} placeholder="اختياري" onChange={e => setRangeColors(e.target.value)} /></div>
+                                            <button className="btn btn-primary" style={{ gridColumn: 'span 4', justifyContent: 'center' }} onClick={generateRange}>➕ توليد</button>
+                                        </div>
+                                    )}
+
+                                    {genMode === 'paste' && (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                            <label className="form-label">الصق المقاسات (سطر لكل مقاس)</label>
+                                            <textarea className="form-input" rows={5} value={pasteText} placeholder={'42\n43\n44'} onChange={e => setPasteText(e.target.value)} />
+                                            <button className="btn btn-primary" style={{ alignSelf: 'flex-start' }} onClick={generatePaste}>➕ إضافة</button>
+                                        </div>
+                                    )}
+
+                                    {variants.length > 0 && (
+                                        <div style={{ marginTop: 8 }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                                                <span style={{ fontWeight: 700, fontSize: 13 }}>✅ المتغيرات ({variants.length})</span>
+                                                <button className="btn btn-sm btn-secondary" style={{ fontSize: 11, color: '#ef4444' }} onClick={() => setVariants([])}>حذف الكل</button>
+                                            </div>
+                                            <div className="table-container" style={{ maxHeight: 220 }}>
+                                                <table>
+                                                    <thead><tr><th>المقاس</th><th>اللون</th><th>SKU</th><th></th></tr></thead>
+                                                    <tbody>
+                                                        {variants.map((v, i) => (
+                                                            <tr key={i}>
+                                                                <td><input className="form-input" value={v.size} style={{ width: 70 }} onChange={e => updateVariant(i, 'size', e.target.value)} /></td>
+                                                                <td><input className="form-input" value={v.color} style={{ width: 80 }} onChange={e => updateVariant(i, 'color', e.target.value)} /></td>
+                                                                <td><input className="form-input" value={v.sku} style={{ width: 100 }} onChange={e => updateVariant(i, 'sku', e.target.value)} /></td>
+                                                                <td><button onClick={() => removeVariant(i)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 14 }}>✕</button></td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                            <button className="btn btn-sm btn-secondary" style={{ marginTop: 6 }} onClick={autoGenerateSkus}>🔢 توليد SKU تلقائياً</button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* ════ STEP 3: Pricing & Stock ════ */}
+                            {wizardStep === 3 && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                                    <div style={{ background: 'var(--bg)', borderRadius: 10, padding: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 10 }}>
+                                        <div><label className="form-label">📅 تاريخ الشراء</label><input type="date" className="form-input" value={purchaseDate} onChange={e => setPurchaseDate(e.target.value)} /></div>
+                                        <div><label className="form-label">💱 سعر الشراء (USD)</label><input className="form-input" type="number" value={purchaseUsdRate} placeholder={String(usdRate)} onChange={e => setPurchaseUsdRate(e.target.value)} /></div>
+                                        <div>
+                                            <label className="form-label">📦 الفرع (مخزون أولي)</label>
+                                            <select className="form-input" value={initialBranchId} onChange={e => setInitialBranchId(e.target.value)}>
+                                                <option value="">— بدون —</option>
+                                                {branches.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                                            </select>
+                                        </div>
                                     </div>
-                                    <button className="btn btn-primary btn-sm" onClick={generateRange}>⚡ توليد المتغيرات</button>
-                                </div>
-                            )}
-
-                            {genMode === 'paste' && (
-                                <div>
-                                    <p style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 10 }}>
-                                        الصق متغيراً واحداً في كل سطر: <code>المقاس، اللون</code> أو <code>المقاس</code> فقط. استخدم فواصل أو Tab.
-                                    </p>
-                                    <div className="form-group" style={{ marginBottom: 8 }}>
-                                        <textarea className="form-input" rows={5} value={pasteText}
-                                            onChange={e => setPasteText(e.target.value)}
-                                            placeholder={"42, Black\n43, Black\n42, White\n43, White\nXL\n2XL"} style={{ fontFamily: 'monospace', fontSize: 12, resize: 'vertical' }} />
+                                    <div style={{ background: 'var(--bg)', borderRadius: 10, padding: 14 }}>
+                                        <div style={{ fontWeight: 600, marginBottom: 10, fontSize: 13 }}>⚡ تطبيق سعر موحد</div>
+                                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                                            <div><label className="form-label">تكلفة USD</label><input className="form-input" style={{ width: 100 }} type="number" value={bulkCostUsd} onChange={e => setBulkCostUsd(e.target.value)} placeholder="0.00" /></div>
+                                            <div><label className="form-label">بيع USD</label><input className="form-input" style={{ width: 100 }} type="number" value={bulkSellUsd} onChange={e => setBulkSellUsd(e.target.value)} placeholder="0.00" /></div>
+                                            <button className="btn btn-secondary" onClick={applyCostUsdToAll}>تطبيق USD</button>
+                                            <div><label className="form-label">تكلفة (د.ل)</label><input className="form-input" style={{ width: 100 }} type="number" value={bulkCost} onChange={e => setBulkCost(e.target.value)} placeholder="0.000" /></div>
+                                            <div><label className="form-label">بيع (د.ل)</label><input className="form-input" style={{ width: 100 }} type="number" value={bulkSale} onChange={e => setBulkSale(e.target.value)} placeholder="0.000" /></div>
+                                            <button className="btn btn-secondary" onClick={() => { applyCostToAll(); applySaleToAll(); }}>تطبيق د.ل</button>
+                                        </div>
                                     </div>
-                                    <button className="btn btn-primary btn-sm" onClick={generatePaste}>⚡ توليد المتغيرات</button>
-                                </div>
-                            )}
-
-                            {/* USD Pricing — user enters USD only, system converts */}
-                            <div style={{ display: 'flex', gap: 12, marginTop: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                                <div className="form-group" style={{ marginBottom: 0, flex: '0 0 140px' }}>
-                                    <label className="form-label">💵 التكلفة بالدولار</label>
-                                    <input type="number" className="form-input" value={bulkCostUsd}
-                                        onChange={e => setBulkCostUsd(e.target.value)}
-                                        placeholder="$0.00" step="0.01" style={{ fontSize: 16, fontWeight: 600 }} />
-                                </div>
-                                <div className="form-group" style={{ marginBottom: 0, flex: '0 0 140px' }}>
-                                    <label className="form-label">💰 البيع بالدولار</label>
-                                    <input type="number" className="form-input" value={bulkSellUsd}
-                                        onChange={e => setBulkSellUsd(e.target.value)}
-                                        placeholder="$0.00" step="0.01" style={{ fontSize: 16, fontWeight: 600 }} />
-                                </div>
-                                <button className="btn btn-primary btn-sm" onClick={applyCostUsdToAll}
-                                    disabled={!bulkCostUsd && !bulkSellUsd}
-                                    style={{ height: 40, padding: '0 16px' }}>
-                                    ⚡ تطبيق على كل المتغيرات
-                                </button>
-                            </div>
-                            {/* Live conversion preview */}
-                            {(bulkCostUsd || bulkSellUsd) && (
-                                <div style={{ marginTop: 8, padding: '10px 14px', background: 'var(--bg-secondary)', borderRadius: 8, fontSize: 13, display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap', border: '1px solid var(--border)' }}>
-                                    <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>💱 سعر الصرف: {purchaseUsdRate || usdRate} LYD/USD</span>
-                                    {bulkCostUsd && (
-                                        <span>التكلفة: <strong>${bulkCostUsd}</strong> → <strong style={{ color: 'var(--text-secondary)' }}>{costLydFromUsd(bulkCostUsd)} LYD</strong></span>
-                                    )}
-                                    {bulkSellUsd && (
-                                        <span>سعر البيع: <strong>${bulkSellUsd}</strong> → <strong style={{ color: 'var(--gold)' }}>{saleLydFromUsd(bulkSellUsd)} LYD</strong> <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>(↑5)</span></span>
-                                    )}
-                                    {bulkCostUsd && bulkSellUsd && Number(bulkSellUsd) > Number(bulkCostUsd) && (
-                                        <span style={{ color: 'var(--green)', fontWeight: 600 }}>
-                                            الربح: +${(Number(bulkSellUsd) - Number(bulkCostUsd)).toFixed(2)} USD
-                                        </span>
+                                    <div>
+                                        <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 8 }}>🔢 الأسعار والكميات لكل مقاس</div>
+                                        <div className="table-container">
+                                            <table>
+                                                <thead>
+                                                    <tr>
+                                                        <th>المقاس</th><th>اللون</th>
+                                                        <th>تكلفة USD</th><th>بيع USD</th>
+                                                        <th>تكلفة د.ل</th><th>بيع د.ل</th>
+                                                        {initialBranchId && <th>الكمية</th>}
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {variants.map((v, i) => (
+                                                        <tr key={i}>
+                                                            <td style={{ fontWeight: 600 }}>{v.size || '—'}</td>
+                                                            <td style={{ fontSize: 12 }}>{v.color || '—'}</td>
+                                                            <td><input className="form-input" style={{ width: 75 }} type="number" value={v.costUsd} onChange={e => updateVariant(i, 'costUsd', e.target.value)} /></td>
+                                                            <td><input className="form-input" style={{ width: 75 }} type="number" value={v.sellUsd} onChange={e => updateVariant(i, 'sellUsd', e.target.value)} /></td>
+                                                            <td><input className="form-input" style={{ width: 85 }} type="number" value={v.costPrice} onChange={e => updateVariant(i, 'costPrice', e.target.value)} /></td>
+                                                            <td><input className="form-input" style={{ width: 85 }} type="number" value={v.salePrice} onChange={e => updateVariant(i, 'salePrice', e.target.value)} onBlur={() => roundSalePriceOnBlur(i)} /></td>
+                                                            {initialBranchId && <td><input className="form-input" style={{ width: 70 }} type="number" value={v.quantity} onChange={e => updateVariant(i, 'quantity', e.target.value)} /></td>}
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+                                    {errors.length > 0 && (
+                                        <div style={{ background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 8, padding: 12 }}>
+                                            {errors.map((e, i) => <div key={i} style={{ color: '#dc2626', fontSize: 13 }}>⚠️ {e}</div>)}
+                                        </div>
                                     )}
                                 </div>
                             )}
-
-                            {/* Purchase Data: Rate + Date */}
-                            <div style={{ display: 'flex', gap: 8, marginTop: 12, alignItems: 'flex-end', flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid var(--border)' }}>
-                                <div className="form-group" style={{ marginBottom: 0, flex: '0 0 140px' }}>
-                                    <label className="form-label">📅 تاريخ الشراء</label>
-                                    <input type="date" className="form-input" value={purchaseDate}
-                                        onChange={e => setPurchaseDate(e.target.value)} />
-                                </div>
-                                <div className="form-group" style={{ marginBottom: 0, flex: '0 0 140px' }}>
-                                    <label className="form-label">💱 سعر صرف الدولار للشراء</label>
-                                    <input type="number" className="form-input" value={purchaseUsdRate}
-                                        onChange={e => setPurchaseUsdRate(e.target.value)}
-                                        placeholder={String(usdRate)} step="0.01" />
-                                </div>
-                                <div className="form-group" style={{ marginBottom: 0, flex: '0 0 200px' }}>
-                                    <label className="form-label">📍 الفرع للمخزون المبدئي</label>
-                                    <select className="form-input" value={initialBranchId}
-                                        onChange={e => setInitialBranchId(e.target.value)}>
-                                        <option value="">{t('products.noInitialStock')}</option>
-                                        {branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
-                                    </select>
-                                </div>
-                                <div style={{ fontSize: 11, color: 'var(--text-muted)', paddingBottom: 4 }}>
-                                    {initialBranchId ? '✅ سيتم إنشاء صفوف في المخزون بقيمة 0' : 'لن يظهر المنتج في المخزون في حال لم تختر الفرع'}
-                                </div>
-                            </div>
                         </div>
 
-                        {/* ─── GENERATED VARIANTS TABLE ─── */}
-                        {variants.length > 0 && (
-                            <div style={{ marginTop: 20 }}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                                    <span style={{ fontWeight: 700 }}>📋 المتغيرات المولدة ({variants.length})</span>
-                                    <div style={{ display: 'flex', gap: 8 }}>
-                                        <button className="btn btn-secondary btn-sm" onClick={autoGenerateSkus} disabled={!newProduct.name}>
-                                            {t('products.autoGenerateSkus')}
-                                        </button>
-                                        <button className="btn btn-danger btn-sm" onClick={() => setVariants([])}>{t('products.clearAll')}</button>
-                                    </div>
-                                </div>
-                                <div className="table-container" style={{ maxHeight: 320, overflow: 'auto' }}>
-                                    <table>
-                                        <thead>
-                                            <tr>
-                                                <th style={{ width: 30 }}>#</th><th>SKU</th><th>Size</th><th>Color</th>
-                                                <th>{t('products.costUsdTh')}</th><th>{t('products.sellUsdTh')}</th><th>{t('products.costLydTh')}</th><th>{t('products.saleLydTh')}</th><th style={{ width: 50 }}>{t('products.profitTh')}</th><th style={{ width: 55 }}>{t('common.quantity')}</th><th style={{ width: 40 }}></th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {variants.map((v, i) => {
-                                                // Auto-compute LYD from USD
-                                                const computedCostLyd = v.costUsd ? costLydFromUsd(v.costUsd) : v.costPrice;
-                                                const computedSaleLyd = v.sellUsd ? saleLydFromUsd(v.sellUsd) : v.salePrice;
-                                                const cost = Number(computedCostLyd) || 0;
-                                                const sale = Number(computedSaleLyd) || 0;
-                                                const profit = sale > 0 && cost > 0 ? (sale - cost).toFixed(0) : '—';
-                                                return (
-                                                    <tr key={i}>
-                                                        <td style={{ color: 'var(--text-muted)', fontSize: 11 }}>{i + 1}</td>
-                                                        <td>
-                                                            <input className="form-input" value={v.sku}
-                                                                onChange={e => updateVariant(i, 'sku', e.target.value)}
-                                                                placeholder="SKU" style={{ padding: '4px 8px', fontSize: 12, fontFamily: 'monospace' }} />
-                                                        </td>
-                                                        <td><input className="form-input" value={v.size} onChange={e => updateVariant(i, 'size', e.target.value)} style={{ padding: '4px 8px', fontSize: 12, width: 60 }} /></td>
-                                                        <td><input className="form-input" value={v.color} onChange={e => updateVariant(i, 'color', e.target.value)} style={{ padding: '4px 8px', fontSize: 12, width: 80 }} /></td>
-                                                        <td>
-                                                            <input type="number" className="form-input" value={v.costUsd}
-                                                                onChange={e => updateVariant(i, 'costUsd', e.target.value)}
-                                                                placeholder="$" step="0.01" style={{ padding: '4px 8px', fontSize: 12, width: 75, textAlign: 'end', fontWeight: 600 }} />
-                                                        </td>
-                                                        <td>
-                                                            <input type="number" className="form-input" value={v.sellUsd}
-                                                                onChange={e => updateVariant(i, 'sellUsd', e.target.value)}
-                                                                placeholder="$" step="0.01" style={{ padding: '4px 8px', fontSize: 12, width: 75, textAlign: 'end', fontWeight: 600 }} />
-                                                        </td>
-                                                        {/* LYD values — auto-computed, read-only display */}
-                                                        <td style={{ fontSize: 12, textAlign: 'end', color: 'var(--text-muted)', fontFamily: 'monospace' }}>{computedCostLyd || '—'}</td>
-                                                        <td style={{ fontSize: 12, textAlign: 'end', color: 'var(--gold)', fontWeight: 600, fontFamily: 'monospace' }}>{computedSaleLyd || '—'}</td>
-                                                        <td style={{ fontSize: 12, fontWeight: 600, color: profit !== '—' && Number(profit) > 0 ? 'var(--green)' : 'var(--text-muted)' }}>
-                                                            {profit !== '—' ? `+${profit}` : profit}
-                                                        </td>
-                                                        <td>
-                                                            <input type="number" className="form-input" value={v.quantity}
-                                                                onChange={e => updateVariant(i, 'quantity', e.target.value)}
-                                                                min="0" step="1" style={{ padding: '4px 8px', fontSize: 12, width: 55, textAlign: 'center' }} />
-                                                        </td>
-                                                        <td><button className="btn btn-danger btn-sm" onClick={() => removeVariant(i)} style={{ padding: '2px 6px', fontSize: 11 }}>✕</button></td>
-                                                    </tr>
-                                                );
-                                            })}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Validation Errors */}
-                        {errors.length > 0 && (
-                            <div style={{ marginTop: 16, padding: 12, background: 'rgba(239,68,68,0.1)', border: '1px solid var(--red)', borderRadius: 8 }}>
-                                <div style={{ fontWeight: 600, color: 'var(--red)', marginBottom: 4 }}>⚠️ Please fix the following:</div>
-                                {errors.map((e, i) => (
-                                    <div key={i} style={{ fontSize: 12, color: 'var(--red)', paddingInlineStart: 8 }}>• {e}</div>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* Actions */}
-                        <div style={{ display: 'flex', gap: 12, marginTop: 20 }}>
-                            <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }}
-                                onClick={() => setShowCreate(false)}>إلغاء</button>
-                            <button className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }}
-                                onClick={handleCreate} disabled={creating || variants.length === 0}>
-                                {creating ? 'جاري الإنشاء...' : `✅ إنشاء المنتج (${variants.length} من المتغيرات)`}
+                        {/* ── Wizard Footer ── */}
+                        <div style={{
+                            padding: '14px 24px', borderTop: '1px solid var(--border)',
+                            display: 'flex', gap: 10, justifyContent: 'space-between',
+                            background: 'var(--card)',
+                        }}>
+                            <button className="btn btn-secondary"
+                                onClick={() => wizardStep === 1 ? setShowCreate(false) : setWizardStep(s => s - 1)}>
+                                {wizardStep === 1 ? '✕ إلغاء' : '← رجوع'}
                             </button>
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                {newProduct.name && <span className="badge badge-gold" style={{ fontSize: 11 }}>{newProduct.name}</span>}
+                                {variants.length > 0 && <span className="badge" style={{ fontSize: 11, background: 'var(--bg)' }}>{variants.length} متغير</span>}
+                            </div>
+                            {wizardStep < 3 ? (
+                                <button className="btn btn-primary"
+                                    disabled={wizardStep === 1 && !newProduct.name.trim()}
+                                    onClick={() => {
+                                        if (wizardStep === 2 && variants.length === 0) {
+                                            toast.warning('أضف مقاساً واحداً على الأقل');
+                                            return;
+                                        }
+                                        setWizardStep(s => s + 1);
+                                    }}>التالي →</button>
+                            ) : (
+                                <button className="btn btn-primary" onClick={handleCreate}
+                                    disabled={creating || variants.length === 0}>
+                                    {creating ? '⏳ جاري الإنشاء...' : `✅ إنشاء المنتج (${variants.length} متغير)`}
+                                </button>
+                            )}
                         </div>
                     </div>
                 </div>
-            )
-            }
+            )}
 
-            {/* ═══════════ EDIT PRODUCT MODAL ═══════════ */}
+{/* ═══════════ EDIT PRODUCT MODAL ═══════════ */}
             {editProduct && (
                 <div className="modal-overlay" onClick={() => setEditProduct(null)}>
-                    <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 600 }}>
-                        <h2>✏️ Edit Product</h2>
-                        <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-                            {/* Images — multi */}
-                            <div style={{ flex: '0 0 200px' }}>
-                                <label className="form-label">Images</label>
-                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-                                    {editImagePreviews.map((prev, idx) => (
-                                        <div key={idx} style={{ position: 'relative', width: 56, height: 56, borderRadius: 6, overflow: 'hidden', border: '1px solid var(--border)' }}>
-                                            <img src={prev} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-                                            <button onClick={async () => {
-                                                // If this is a server image, delete via API
-                                                const serverImages = editProduct?.images || [];
-                                                if (idx < serverImages.length && token) {
-                                                    try {
-                                                        await productsApi.removeImage(token, serverImages[idx].id);
-                                                    } catch (e) { /* ignore */ }
-                                                }
-                                                setEditImagePreviews(p => p.filter((_, i) => i !== idx));
-                                                if (idx >= (serverImages.length || 0)) {
-                                                    const newIdx = idx - (serverImages.length || 0);
-                                                    setEditImageFiles(f => f.filter((_, i) => i !== newIdx));
-                                                }
-                                            }} style={{
-                                                position: 'absolute', top: 1, right: 1, background: 'rgba(0,0,0,0.6)',
-                                                color: '#fff', border: 'none', borderRadius: '50%', width: 16, height: 16,
-                                                fontSize: 9, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            }}>✕</button>
-                                            {idx === 0 && <span style={{ position: 'absolute', bottom: 1, left: 1, background: 'var(--gold)', color: '#000', fontSize: 7, padding: '1px 3px', borderRadius: 3, fontWeight: 700 }}>1ST</span>}
-                                        </div>
-                                    ))}
-                                    <div onClick={() => editFileInputRef.current?.click()}
-                                        style={{
-                                            width: 56, height: 56, borderRadius: 6,
-                                            border: '2px dashed var(--border)', background: 'var(--bg-tertiary)',
-                                            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-                                            cursor: 'pointer',
-                                        }}>
-                                        <span style={{ fontSize: 16, opacity: 0.4 }}>+</span>
-                                    </div>
-                                </div>
-                                <input ref={editFileInputRef} type="file" accept=".jpg,.jpeg,.png,.webp" hidden multiple
-                                    onChange={e => {
-                                        if (e.target.files) {
-                                            Array.from(e.target.files).forEach(f => {
-                                                setEditImageFiles(prev => [...prev, f]);
-                                                const reader = new FileReader();
-                                                reader.onload = (ev) => setEditImagePreviews(prev => [...prev, ev.target?.result as string]);
-                                                reader.readAsDataURL(f);
-                                            });
-                                        }
-                                    }} />
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{
+                        maxWidth: 640, width: '95vw', padding: 0, overflow: 'hidden',
+                        borderRadius: 16, border: '1px solid var(--border)',
+                    }}>
+                        {/* ── Header ── */}
+                        <div style={{
+                            padding: '18px 24px', borderBottom: '1px solid var(--border)',
+                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                            background: 'var(--bg-secondary)',
+                        }}>
+                            <div>
+                                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 2 }}>تعديل المنتج</div>
+                                <div style={{ fontSize: 16, fontWeight: 700 }}>{editProduct.name}</div>
                             </div>
-                            {/* Fields */}
-                            <div style={{ flex: 1, minWidth: 250 }}>
-                                <div className="form-group">
-                                    <label className="form-label">{t('products.productName')}</label>
-                                    <input className="form-input" value={editForm.name}
-                                        onChange={e => setEditForm({ ...editForm, name: e.target.value })} style={{ fontSize: 13 }} />
-                                </div>
-                                <div className="grid-2">
-                                    <div className="form-group" style={{ marginBottom: 0 }}>
-                                        <label className="form-label">الماركة</label>
-                                        <input className="form-input" value={editForm.brand}
-                                            onChange={e => setEditForm({ ...editForm, brand: e.target.value })} style={{ fontSize: 13 }} />
+                            <button onClick={() => setEditProduct(null)} style={{
+                                background: 'none', border: '1px solid var(--border)', borderRadius: 8,
+                                color: 'var(--text-muted)', cursor: 'pointer', padding: '4px 10px', fontSize: 13,
+                            }}>✕</button>
+                        </div>
+
+                        {/* ── Body ── */}
+                        <div style={{ padding: '20px 24px', maxHeight: '70vh', overflowY: 'auto' }}>
+
+                            {/* Row 1: Image + Basic Info */}
+                            <div style={{ display: 'flex', gap: 16, marginBottom: 20 }}>
+                                {/* Images */}
+                                <div style={{ flexShrink: 0 }}>
+                                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8, fontWeight: 600 }}>الصور</div>
+                                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                        {editImagePreviews.map((prev, idx) => (
+                                            <div key={idx} style={{
+                                                position: 'relative', width: 60, height: 60,
+                                                borderRadius: 8, overflow: 'hidden',
+                                                border: idx === 0 ? '2px solid var(--gold)' : '1px solid var(--border)',
+                                            }}>
+                                                <img src={prev} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                                                <button onClick={async () => {
+                                                    const serverImages = editProduct?.images || [];
+                                                    if (idx < serverImages.length && token) {
+                                                        try { await productsApi.removeImage(token, serverImages[idx].id); } catch (e) { }
+                                                    }
+                                                    setEditImagePreviews(p => p.filter((_, i) => i !== idx));
+                                                    if (idx >= (serverImages.length || 0)) {
+                                                        const newIdx = idx - (serverImages.length || 0);
+                                                        setEditImageFiles(f => f.filter((_, i) => i !== newIdx));
+                                                    }
+                                                }} style={{
+                                                    position: 'absolute', top: 2, right: 2, background: 'rgba(0,0,0,0.65)',
+                                                    color: '#fff', border: 'none', borderRadius: '50%', width: 16, height: 16,
+                                                    fontSize: 9, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                }}>✕</button>
+                                                {idx === 0 && <span style={{
+                                                    position: 'absolute', bottom: 2, left: 2,
+                                                    background: 'var(--gold)', color: '#000',
+                                                    fontSize: 7, padding: '1px 4px', borderRadius: 3, fontWeight: 800,
+                                                }}>1ST</span>}
+                                            </div>
+                                        ))}
+                                        <div onClick={() => editFileInputRef.current?.click()} style={{
+                                            width: 60, height: 60, borderRadius: 8,
+                                            border: '2px dashed var(--border)', background: 'var(--bg-tertiary)',
+                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                            cursor: 'pointer', fontSize: 20, color: 'var(--text-muted)',
+                                            transition: 'border-color 0.2s',
+                                        }}>+</div>
+                                        <input ref={editFileInputRef} type="file" accept=".jpg,.jpeg,.png,.webp" hidden multiple
+                                            onChange={e => {
+                                                if (e.target.files) {
+                                                    Array.from(e.target.files).forEach(f => {
+                                                        setEditImageFiles(prev => [...prev, f]);
+                                                        const reader = new FileReader();
+                                                        reader.onload = (ev) => setEditImagePreviews(prev => [...prev, ev.target?.result as string]);
+                                                        reader.readAsDataURL(f);
+                                                    });
+                                                }
+                                            }} />
                                     </div>
-                                    <div className="form-group" style={{ marginBottom: 0 }}>
-                                        <label className="form-label">الفئة</label>
-                                        <select className="form-input" value={editForm.categoryId}
-                                            onChange={e => setEditForm({ ...editForm, categoryId: e.target.value })} style={{ fontSize: 13 }}>
-                                            <option value="">{t('products.selectCategoryOption')}</option>
-                                            {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                                        </select>
+                                </div>
+
+                                {/* Name + Brand + Category */}
+                                <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                    <div>
+                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>اسم المنتج *</div>
+                                        <input className="form-input" value={editForm.name}
+                                            onChange={e => setEditForm({ ...editForm, name: e.target.value })}
+                                            style={{ fontSize: 13, padding: '7px 10px' }} />
+                                    </div>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                        <div>
+                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>الماركة</div>
+                                            <input className="form-input" value={editForm.brand}
+                                                onChange={e => setEditForm({ ...editForm, brand: e.target.value })}
+                                                style={{ fontSize: 13, padding: '7px 10px' }} />
+                                        </div>
+                                        <div>
+                                            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4, fontWeight: 600 }}>الفئة</div>
+                                            <select className="form-input" value={editForm.categoryId}
+                                                onChange={e => setEditForm({ ...editForm, categoryId: e.target.value })}
+                                                style={{ fontSize: 13, padding: '7px 10px' }}>
+                                                <option value="">{t('products.selectCategoryOption')}</option>
+                                                {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                                            </select>
+                                        </div>
                                     </div>
                                 </div>
-                                {/* Editable Variants */}
-                                <div style={{ marginTop: 12 }}>
-                                    <label className="form-label" style={{ marginBottom: 6 }}>Variants ({(editProduct.variants || []).length})</label>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' }}>
-                                        {(editProduct.variants || []).map((v: any, idx: number) => (
-                                            <div key={v.id || `new-${idx}`} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12 }}>
-                                                <span style={{ color: 'var(--text-muted)', width: 20 }}>{idx + 1}.</span>
-                                                <input className="form-input" placeholder="Size" value={v.size || ''}
-                                                    style={{ flex: 1, padding: '4px 8px', fontSize: 12 }}
+                            </div>
+
+                            {/* Variants Section */}
+                            <div>
+                                <div style={{
+                                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                                    marginBottom: 10,
+                                }}>
+                                    <div>
+                                        <span style={{ fontSize: 13, fontWeight: 700 }}>المقاسات والأسعار</span>
+                                        <span style={{
+                                            marginRight: 8, fontSize: 11, background: 'var(--bg-tertiary)',
+                                            padding: '2px 8px', borderRadius: 20, color: 'var(--text-muted)',
+                                        }}>{(editProduct.variants || []).length} مقاس</span>
+                                    </div>
+                                    <button style={{
+                                        fontSize: 12, padding: '5px 12px', borderRadius: 8,
+                                        background: 'var(--bg-tertiary)', border: '1px solid var(--border)',
+                                        color: 'var(--text-secondary)', cursor: 'pointer',
+                                    }} onClick={async () => {
+                                        const existing = editProduct.variants || [];
+                                        let nextSkuVal = '';
+                                        if (token) {
+                                            try {
+                                                const res = await productsApi.getNextSkus(token, 1);
+                                                if (res?.skus?.[0]) nextSkuVal = res.skus[0];
+                                            } catch (e) { }
+                                        }
+                                        if (!nextSkuVal) {
+                                            const nums = existing.map((v: any) => v.sku).filter((s: any) => s && /^[0-9]+$/.test(s)).map((s: any) => parseInt(s, 10));
+                                            nextSkuVal = nums.length > 0 ? String(Math.max(...nums) + 1) : String(Date.now()).slice(-6);
+                                        }
+                                        let candidate = nextSkuVal;
+                                        while (existing.some((v: any) => v.sku === candidate)) candidate = String(parseInt(candidate, 10) + 1);
+                                        setEditProduct({ ...editProduct, variants: [...existing, { _isNew: true, size: '', color: '', sku: candidate, costPrice: existing[0]?.costPrice || 0, salePrice: existing[0]?.salePrice || 0, originalPrice: existing[0]?.originalPrice || 0 }] });
+                                    }}>+ مقاس جديد</button>
+                                </div>
+
+                                {/* Column headers */}
+                                <div style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: '80px 1fr 1fr 1fr 32px',
+                                    gap: 6, padding: '4px 10px',
+                                    fontSize: 10, color: 'var(--text-muted)', fontWeight: 600,
+                                    textAlign: 'center',
+                                }}>
+                                    <span>المقاس</span>
+                                    <span>السعر الأصلي</span>
+                                    <span>سعر البيع</span>
+                                    <span>التكلفة</span>
+                                    <span></span>
+                                </div>
+
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 240, overflowY: 'auto' }}>
+                                    {(editProduct.variants || []).map((v: any, idx: number) => {
+                                        const skuRaw = v.sku || '';
+                                        const isAutoSku = /^\d+_[A-Z0-9]+$/.test(skuRaw) || /^[A-Z0-9]+_\d+$/.test(skuRaw);
+                                        const showSku = !isAutoSku && skuRaw;
+                                        const hasStock = getVariantStock(v.id) > 0;
+                                        return (
+                                            <div key={v.id || `new-${idx}`} style={{
+                                                display: 'grid',
+                                                gridTemplateColumns: '80px 1fr 1fr 1fr 32px',
+                                                gap: 6, alignItems: 'center',
+                                                padding: '6px 10px', borderRadius: 10,
+                                                background: v._isNew ? 'rgba(34,197,94,0.06)' : 'var(--bg-tertiary)',
+                                                border: v._isNew ? '1px solid rgba(34,197,94,0.3)' : '1px solid var(--border)',
+                                            }}>
+                                                {/* Size */}
+                                                <div style={{ textAlign: 'center' }}>
+                                                    <input className="form-input" placeholder="مقاس" value={v.size || ''}
+                                                        style={{
+                                                            textAlign: 'center', padding: '5px 4px',
+                                                            fontSize: 13, fontWeight: 700,
+                                                        }}
+                                                        onChange={e => {
+                                                            const updated = [...(editProduct.variants || [])];
+                                                            updated[idx] = { ...updated[idx], size: e.target.value };
+                                                            setEditProduct({ ...editProduct, variants: updated });
+                                                        }} />
+                                                    {showSku && <div style={{ fontSize: 9, color: 'var(--text-muted)', marginTop: 2, fontFamily: 'monospace' }}>{skuRaw}</div>}
+                                                    {hasStock && <div style={{ fontSize: 9, color: '#22c55e', marginTop: 1 }}>● {getVariantStock(v.id)}</div>}
+                                                </div>
+
+                                                {/* Original Price */}
+                                                <input className="form-input" placeholder="الأصلي" value={v.originalPrice !== undefined ? v.originalPrice : ''}
+                                                    style={{ textAlign: 'center', padding: '5px 4px', fontSize: 12 }}
                                                     onChange={e => {
                                                         const updated = [...(editProduct.variants || [])];
-                                                        updated[idx] = { ...updated[idx], size: e.target.value };
+                                                        updated[idx] = { ...updated[idx], originalPrice: e.target.value };
                                                         setEditProduct({ ...editProduct, variants: updated });
                                                     }} />
-                                                <span style={{ color: 'var(--text-muted)', fontSize: 11, minWidth: 60 }}>{v.sku ? `SKU: ${v.sku}` : (v._isNew ? '🆕 New' : '')}</span>
-                                                <span style={{ color: 'var(--text-muted)', fontSize: 11, minWidth: 50 }}>{v.color || ''}</span>
+
+                                                {/* Sale Price */}
+                                                <input className="form-input" placeholder="البيع" value={v.salePrice !== undefined ? v.salePrice : ''}
+                                                    style={{ textAlign: 'center', padding: '5px 4px', fontSize: 12, color: '#22c55e', fontWeight: 600 }}
+                                                    onChange={e => {
+                                                        const updated = [...(editProduct.variants || [])];
+                                                        updated[idx] = { ...updated[idx], salePrice: e.target.value };
+                                                        setEditProduct({ ...editProduct, variants: updated });
+                                                    }} />
+
+                                                {/* Cost */}
+                                                <input className="form-input" placeholder="التكلفة" value={v.costPrice !== undefined ? v.costPrice : ''}
+                                                    style={{ textAlign: 'center', padding: '5px 4px', fontSize: 12 }}
+                                                    onChange={e => {
+                                                        const updated = [...(editProduct.variants || [])];
+                                                        updated[idx] = { ...updated[idx], costPrice: e.target.value };
+                                                        setEditProduct({ ...editProduct, variants: updated });
+                                                    }} />
+
+                                                {/* Delete */}
                                                 <button onClick={async (e) => {
                                                     e.preventDefault();
                                                     if (v._isNew) {
-                                                        // Just remove from local state
                                                         setEditProduct({ ...editProduct, variants: (editProduct.variants || []).filter((_: any, i: number) => i !== idx) });
                                                     } else {
-                                                        if (!window.confirm(`Delete size "${v.size || v.sku}"?`)) return;
+                                                        if (!window.confirm(`حذف مقاس "${v.size || v.sku}"؟`)) return;
                                                         if (token) {
                                                             try {
                                                                 await productsApi.deleteVariant(token, v.id);
                                                                 setEditProduct({ ...editProduct, variants: (editProduct.variants || []).filter((_: any, i: number) => i !== idx) });
-                                                                toast.success('Variant deleted');
+                                                                toast.success('تم الحذف');
                                                             } catch (err: any) { toast.error(err.message); }
                                                         }
                                                     }
                                                 }} style={{
-                                                    background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer',
-                                                    fontSize: 14, padding: '0 4px', opacity: 0.6, transition: 'opacity 0.2s',
-                                                }} title="Delete variant">✕</button>
+                                                    background: 'none', border: 'none', color: '#ef4444',
+                                                    cursor: 'pointer', fontSize: 15, padding: 0,
+                                                    opacity: 0.5, transition: 'opacity 0.15s',
+                                                }} title="حذف">✕</button>
                                             </div>
-                                        ))}
-                                    </div>
-                                    <button className="btn btn-secondary btn-sm" style={{ marginTop: 6, fontSize: 11, padding: '4px 12px' }}
-                                        onClick={() => {
-                                            const existing = editProduct.variants || [];
-                                            const baseSku = existing[0]?.sku?.split('-').slice(0, -1).join('-') || editProduct.name?.toUpperCase().replace(/\s+/g, '-') || 'NEW';
-                                            setEditProduct({
-                                                ...editProduct,
-                                                variants: [...existing, { _isNew: true, size: '', color: '', sku: `${baseSku}-NEW${existing.length + 1}`, costPrice: existing[0]?.costPrice || 0, salePrice: existing[0]?.salePrice || 0 }],
-                                            });
-                                        }}>+ Add Size</button>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         </div>
-                        <div style={{ display: 'flex', gap: 12, marginTop: 20 }}>
-                            <button className="btn" style={{
-                                flex: 0, padding: '8px 16px', justifyContent: 'center',
-                                background: 'rgba(220,38,38,0.15)', color: '#ef4444', border: '1px solid rgba(220,38,38,0.3)',
-                                borderRadius: 8, cursor: 'pointer', fontSize: 13,
-                            }}
-                                onClick={async () => {
-                                    if (!token || !editProduct) return;
-                                    const confirmed = window.confirm(`Delete "${editProduct.name}"? This will remove ALL variants, images, and inventory. This cannot be undone.`);
-                                    if (!confirmed) return;
-                                    try {
-                                        await productsApi.deleteProduct(token, editProduct.id);
-                                        toast.success('Product deleted');
-                                        setEditProduct(null);
-                                        loadData();
-                                    } catch (err: any) { toast.error(err.message); }
-                                }}>🗑️ Delete</button>
+
+                        {/* ── Footer ── */}
+                        <div style={{
+                            padding: '14px 24px', borderTop: '1px solid var(--border)',
+                            display: 'flex', gap: 10, background: 'var(--bg-secondary)',
+                        }}>
+                            <button style={{
+                                padding: '9px 16px', borderRadius: 9, cursor: 'pointer', fontSize: 13,
+                                background: 'rgba(220,38,38,0.12)', color: '#ef4444',
+                                border: '1px solid rgba(220,38,38,0.25)',
+                            }} onClick={async () => {
+                                if (!token || !editProduct) return;
+                                if (!window.confirm(`حذف "${editProduct.name}" نهائياً؟`)) return;
+                                try {
+                                    await productsApi.deleteProduct(token, editProduct.id);
+                                    toast.success('تم الحذف');
+                                    setEditProduct(null);
+                                    loadData();
+                                } catch (err: any) { toast.error(err.message); }
+                            }}>🗑️ حذف</button>
                             <button className="btn btn-secondary" style={{ flex: 1, justifyContent: 'center' }}
                                 onClick={() => setEditProduct(null)}>إلغاء</button>
-                            <button className="btn btn-primary" style={{ flex: 1, justifyContent: 'center' }}
+                            <button className="btn btn-primary" style={{ flex: 2, justifyContent: 'center' }}
                                 onClick={handleEditSave} disabled={saving}>
-                                {saving ? 'Saving...' : '✅ Save Changes'}
+                                {saving ? '...' : '✅ حفظ التغييرات'}
                             </button>
                         </div>
                     </div>
@@ -1656,6 +1824,203 @@ export default function ProductsPage() {
                     </div>
                 )
             }
+
+            {/* ══════════ BULK DISCOUNT MODAL ══════════ */}
+            {showBulkDiscount && (
+                <div className="modal-overlay" onClick={() => setShowBulkDiscount(false)}>
+                    <div className="modal" onClick={e => e.stopPropagation()} style={{
+                        maxWidth: 480, width: '90vw',
+                    }}>
+                        {/* Header */}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 24 }}>
+                            <span style={{ fontSize: 28 }}>⚡</span>
+                            <div>
+                                <h2 style={{ margin: 0, fontSize: 20 }}>تخفيضات جماعية</h2>
+                                <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                                    تعديل أسعار البيع لعدة منتجات دفعة واحدة
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* STEP 1 — Scope */}
+                        <div style={{ marginBottom: 20 }}>
+                            <label style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 8 }}>
+                                1. على أي منتجات تُطبَّق؟
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
+                                {[
+                                    { key: 'all', label: '🌍 الكل', sub: `${filteredProducts.length} منتج` },
+                                    { key: 'category', label: '📂 فئة محددة', sub: categoryFilter ? categories.find((c: any) => c.id === categoryFilter)?.name || '—' : 'اختر فئة أعلاه' },
+                                    { key: 'selected', label: '✅ المحددون', sub: `${selectedProductIds.size} محدد` },
+                                ].map(s => (
+                                    <button key={s.key}
+                                        onClick={() => {
+                                            setBulkDiscountScope(s.key as any);
+                                            if (s.key === 'selected' && !bulkSelectMode) {
+                                                setShowBulkDiscount(false);
+                                                setBulkSelectMode(true);
+                                            }
+                                        }}
+                                        style={{
+                                            padding: '10px 8px', borderRadius: 10, textAlign: 'center',
+                                            border: bulkDiscountScope === s.key
+                                                ? '2px solid #f59e0b'
+                                                : '1px solid var(--border)',
+                                            background: bulkDiscountScope === s.key
+                                                ? 'rgba(245,158,11,0.12)'
+                                                : 'var(--bg-secondary)',
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <div style={{ fontSize: 14, fontWeight: 700 }}>{s.label}</div>
+                                        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>{s.sub}</div>
+                                    </button>
+                                ))}
+                            </div>
+                            {bulkDiscountScope === 'selected' && selectedProductIds.size === 0 && (
+                                <div style={{
+                                    marginTop: 8, padding: '8px 12px', borderRadius: 8,
+                                    background: 'rgba(245,158,11,0.1)', fontSize: 12, color: '#f59e0b',
+                                }}>
+                                    ℹ️ أغلق هذه النافذة وحدد المنتجات بالضغط عليها، ثم اضغط "تطبيق تخفيض على المحددين"
+                                </div>
+                            )}
+                        </div>
+
+                        {/* STEP 2 — Type */}
+                        <div style={{ marginBottom: 20 }}>
+                            <label style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 8 }}>
+                                2. نوع التعديل
+                            </label>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 8 }}>
+                                {[
+                                    { key: 'percent', label: '% نسبة خصم', icon: '📉', example: 'مثال: -20' },
+                                    { key: 'fixed', label: 'سعر ثابت', icon: '🔖', example: 'مثال: 250 د.ل' },
+                                    { key: 'reset', label: 'إلغاء التخفيض', icon: '↩️', example: 'استعادة أعلى سعر' },
+                                ].map(t => (
+                                    <button key={t.key}
+                                        onClick={() => setBulkDiscountType(t.key as any)}
+                                        style={{
+                                            padding: '10px 8px', borderRadius: 10, textAlign: 'center',
+                                            border: bulkDiscountType === t.key
+                                                ? '2px solid #f59e0b'
+                                                : '1px solid var(--border)',
+                                            background: bulkDiscountType === t.key
+                                                ? 'rgba(245,158,11,0.12)'
+                                                : 'var(--bg-secondary)',
+                                            cursor: 'pointer',
+                                        }}
+                                    >
+                                        <div style={{ fontSize: 20 }}>{t.icon}</div>
+                                        <div style={{ fontSize: 12, fontWeight: 700, marginTop: 4 }}>{t.label}</div>
+                                        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2 }}>{t.example}</div>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* STEP 3 — Value */}
+                        {bulkDiscountType !== 'reset' && (
+                            <div style={{ marginBottom: 20 }}>
+                                <label style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: 8 }}>
+                                    3. {bulkDiscountType === 'percent' ? 'نسبة الخصم (سالبة = تخفيض)' : 'السعر الجديد (د.ل)'}
+                                </label>
+                                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                                    <input
+                                        className="form-input"
+                                        type="number"
+                                        value={bulkDiscountValue}
+                                        onChange={e => setBulkDiscountValue(e.target.value)}
+                                        placeholder={bulkDiscountType === 'percent' ? '-20  (خصم 20%)  أو  +10  (رفع 10%)' : '250'}
+                                        dir="ltr"
+                                        style={{ flex: 1, fontSize: 18, fontWeight: 700, textAlign: 'center' }}
+                                        autoFocus
+                                    />
+                                    <span style={{ fontSize: 18, color: 'var(--text-muted)' }}>
+                                        {bulkDiscountType === 'percent' ? '%' : 'د.ل'}
+                                    </span>
+                                </div>
+                                {/* Quick shortcuts for percent */}
+                                {bulkDiscountType === 'percent' && (
+                                    <div style={{ display: 'flex', gap: 6, marginTop: 8, flexWrap: 'wrap' }}>
+                                        {[-50, -40, -30, -20, -10, +10, +20].map(v => (
+                                            <button key={v} onClick={() => setBulkDiscountValue(String(v))}
+                                                style={{
+                                                    padding: '3px 10px', borderRadius: 20, fontSize: 12, fontWeight: 700,
+                                                    border: '1px solid var(--border)', cursor: 'pointer',
+                                                    background: bulkDiscountValue === String(v)
+                                                        ? (v < 0 ? '#22c55e' : '#f59e0b')
+                                                        : 'var(--bg-secondary)',
+                                                    color: bulkDiscountValue === String(v) ? '#000' : 'var(--text-primary)',
+                                                }}
+                                            >
+                                                {v > 0 ? '+' : ''}{v}%
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Reason (optional) */}
+                        <div style={{ marginBottom: 24 }}>
+                            <label style={{ fontSize: 12, color: 'var(--text-muted)', display: 'block', marginBottom: 6 }}>
+                                سبب التغيير (اختياري — يُحفظ في سجل الأسعار)
+                            </label>
+                            <input className="form-input" value={bulkDiscountReason}
+                                onChange={e => setBulkDiscountReason(e.target.value)}
+                                placeholder="مثال: تخفيضات نهاية الموسم" />
+                        </div>
+
+                        {/* Summary */}
+                        <div style={{
+                            padding: '12px 16px', borderRadius: 10,
+                            background: 'rgba(245,158,11,0.08)',
+                            border: '1px solid rgba(245,158,11,0.3)',
+                            marginBottom: 20, fontSize: 13,
+                        }}>
+                            <strong>ملخص العملية:</strong>{' '}
+                            {bulkDiscountType === 'percent' && bulkDiscountValue &&
+                                `${Number(bulkDiscountValue) < 0 ? 'تخفيض' : 'رفع'} بنسبة ${Math.abs(Number(bulkDiscountValue))}% على `}
+                            {bulkDiscountType === 'fixed' && bulkDiscountValue &&
+                                `ضبط السعر على ${bulkDiscountValue} د.ل لـ`}
+                            {bulkDiscountType === 'reset' && 'إلغاء التخفيض واستعادة أعلى سعر لـ'}
+                            {' '}
+                            <strong style={{ color: '#f59e0b' }}>
+                                {bulkDiscountScope === 'all' && `جميع المنتجات (${filteredProducts.length})`}
+                                {bulkDiscountScope === 'category' && `فئة: ${categories.find((c: any) => c.id === categoryFilter)?.name || 'غير محددة'}`}
+                                {bulkDiscountScope === 'selected' && `${selectedProductIds.size} منتج محدد`}
+                            </strong>
+                        </div>
+
+                        {/* Buttons */}
+                        <div style={{ display: 'flex', gap: 10 }}>
+                            <button className="btn btn-secondary" style={{ flex: 1 }}
+                                onClick={() => setShowBulkDiscount(false)}>
+                                إلغاء
+                            </button>
+                            <button
+                                className="btn btn-primary"
+                                style={{
+                                    flex: 2,
+                                    background: 'linear-gradient(135deg, #f59e0b, #d97706)',
+                                    color: '#000', fontWeight: 800,
+                                    opacity: (bulkDiscountType !== 'reset' && !bulkDiscountValue) ||
+                                        (bulkDiscountScope === 'selected' && selectedProductIds.size === 0) ? 0.4 : 1,
+                                }}
+                                disabled={bulkDiscountLoading ||
+                                    (bulkDiscountType !== 'reset' && !bulkDiscountValue) ||
+                                    (bulkDiscountScope === 'selected' && selectedProductIds.size === 0)}
+                                onClick={applyBulkDiscount}
+                            >
+                                {bulkDiscountLoading ? '⏳ جاري التحديث...' : '✅ تطبيق الآن'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
         </div >
+
     );
 }

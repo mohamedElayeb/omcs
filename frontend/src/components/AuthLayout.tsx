@@ -90,6 +90,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
             '/exchange-rate': 'pageTitles.exchangeRate',
             '/barcodes': 'pageTitles.barcodes',
             '/closings': 'pageTitles.closings',
+            '/finance': 'pageTitles.finance',
         };
         const key = titleKeys[pathname];
         setPageTitle(key ? t(key) : t('common.appName'));

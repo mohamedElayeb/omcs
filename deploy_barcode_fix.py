@@ -9,14 +9,8 @@ sftp = ssh.open_sftp()
 files = [
     (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\barcodes\page.tsx',
      '/opt/omcs/frontend/src/app/barcodes/page.tsx'),
-    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\sales\page.tsx',
-     '/opt/omcs/frontend/src/app/sales/page.tsx'),
-    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\pos\page.tsx',
-     '/opt/omcs/frontend/src/app/pos/page.tsx'),
-    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\returns\page.tsx',
-     '/opt/omcs/frontend/src/app/returns/page.tsx'),
-    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\src\app\globals.css',
-     '/opt/omcs/frontend/src/app/globals.css'),
+    (r'C:\Users\USER\.gemini\antigravity\scratch\omcs\frontend\messages\ar.json',
+     '/opt/omcs/frontend/messages/ar.json'),
 ]
 
 for local, remote in files:

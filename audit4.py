@@ -1,0 +1,16 @@
+import paramiko, os, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+c = paramiko.SSHClient()
+c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+c.connect('102.203.200.71', port=22, username='root', password=os.environ['VPS_PASS'], timeout=30)
+def run(cmd, t=90):
+    print('\n$', cmd[:150])
+    _, o, e = c.exec_command(cmd, timeout=t)
+    print(o.read().decode('utf-8', 'replace')[-4500:])
+    er = e.read().decode('utf-8', 'replace')
+    if er.strip(): print('ERR:', er[-300:])
+run("ls -la /usr/local/bin/; head -c 2500 /usr/local/bin/rsync-update.sh")
+run("grep -rl 'rsync-update' /etc /root /usr/local /opt /var/spool 2>/dev/null | head")
+run("systemctl list-timers --all --no-pager | head -15; ls -la /etc/systemd/system | grep -v wants | head -30")
+run("pgrep -af 'rsync-update|\\.system-cache|systemd-bench' | cut -c1-200; ls -la /root/.system-cache 2>&1 | head")
+c.close()

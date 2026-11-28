@@ -9,6 +9,7 @@ const allNavItems = [
     { href: '/pos', labelKey: 'nav.pos', icon: '🛒', roles: ['OWNER', 'MANAGER', 'CASHIER'], perm: 'pos' },
     { href: '/products', labelKey: 'nav.products', icon: '📦', roles: ['OWNER', 'MANAGER'], perm: 'products' },
     { href: '/inventory', labelKey: 'nav.inventory', icon: '🏪', roles: ['OWNER', 'MANAGER', 'CASHIER'], perm: 'inventory' },
+    { href: '/audits', labelKey: 'nav.audits', icon: '📋', roles: ['OWNER', 'MANAGER', 'CASHIER'], perm: 'audits' },
     { href: '/transfers', labelKey: 'nav.transfers', icon: '🔄', roles: ['OWNER', 'MANAGER', 'CASHIER'], perm: 'transfers' },
     { href: '/sales', labelKey: 'nav.sales', icon: '🧾', roles: ['OWNER', 'MANAGER', 'CASHIER', 'VIEWER'], perm: 'sales' },
     { href: '/returns', labelKey: 'nav.returns', icon: '↩️', roles: ['OWNER', 'MANAGER', 'CASHIER'], perm: 'returns' },
@@ -18,6 +19,7 @@ const allNavItems = [
     { href: '/barcodes', labelKey: 'nav.barcodes', icon: '🏷️', roles: ['OWNER', 'MANAGER', 'CASHIER'], perm: 'barcodes' },
     { href: '/activity-log', labelKey: 'nav.activityLog', icon: '📋', roles: ['OWNER', 'MANAGER'], perm: 'activity_log' },
     { href: '/closings', labelKey: 'nav.closings', icon: '🔒', roles: ['OWNER', 'MANAGER'], perm: 'closings' },
+    { href: '/finance', labelKey: 'nav.finance', icon: '📈', roles: ['OWNER', 'MANAGER'], perm: 'finance' },
     { href: '/users', labelKey: 'nav.users', icon: '👥', roles: ['OWNER', 'MANAGER'], perm: 'users' },
 ];
 

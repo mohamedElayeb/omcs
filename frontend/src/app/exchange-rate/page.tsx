@@ -162,11 +162,26 @@ export default function ExchangeRatePage() {
                             Purchase costs and inventory values are <strong>NEVER</strong> affected.
                         </div>
 
-                        <div className="form-group">
+                        <div className="form-group" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                             <label className="form-label">{t('exchangeRate.newSellingRate')}</label>
-                            <input type="number" step="0.01" className="form-input"
-                                value={newSellingRate} onChange={e => setNewSellingRate(e.target.value)}
-                                style={{ fontSize: 20, fontWeight: 700, textAlign: 'center' }} />
+                            <div className="qty-pill-lg">
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                    onClick={() => setNewSellingRate(prev => {
+                                        const val = Number(prev) || 0;
+                                        return String(Math.max(0, val - 0.01).toFixed(2));
+                                    })} disabled={(Number(newSellingRate) || 0) <= 0}>−</button>
+                                <input
+                                    type="number"
+                                    className="qty-pill-input-lg"
+                                    value={newSellingRate}
+                                    onChange={e => setNewSellingRate(e.target.value)}
+                                />
+                                <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                    onClick={() => setNewSellingRate(prev => {
+                                        const val = Number(prev) || 0;
+                                        return String((val + 0.01).toFixed(2));
+                                    })}>+</button>
+                            </div>
                         </div>
 
                         <div style={{ margin: '16px 0' }}>
@@ -269,11 +284,26 @@ export default function ExchangeRatePage() {
                                 Each purchase locks in its own rate. Changing this does <strong>NOT</strong> affect existing products or inventory values.
                             </div>
 
-                            <div className="form-group">
+                            <div className="form-group" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                                 <label className="form-label">{t('exchangeRate.defaultPurchaseRate')}</label>
-                                <input type="number" step="0.01" className="form-input"
-                                    value={newPurchaseRate} onChange={e => setNewPurchaseRate(e.target.value)}
-                                    style={{ fontSize: 20, fontWeight: 700, textAlign: 'center' }} />
+                                <div className="qty-pill-lg">
+                                    <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                        onClick={() => setNewPurchaseRate(prev => {
+                                            const val = Number(prev) || 0;
+                                            return String(Math.max(0, val - 0.01).toFixed(2));
+                                        })} disabled={(Number(newPurchaseRate) || 0) <= 0}>−</button>
+                                    <input
+                                        type="number"
+                                        className="qty-pill-input-lg"
+                                        value={newPurchaseRate}
+                                        onChange={e => setNewPurchaseRate(e.target.value)}
+                                    />
+                                    <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                        onClick={() => setNewPurchaseRate(prev => {
+                                            const val = Number(prev) || 0;
+                                            return String((val + 0.01).toFixed(2));
+                                        })}>+</button>
+                                </div>
                             </div>
 
                             <button className="btn btn-secondary" style={{ width: '100%', justifyContent: 'center' }}
@@ -295,11 +325,26 @@ export default function ExchangeRatePage() {
                             <span className="card-title">📊 Default Margin Settings</span>
                         </div>
                         <div style={{ padding: 20 }}>
-                            <div className="form-group">
+                            <div className="form-group" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                                 <label className="form-label">{t('exchangeRate.defaultMarginPercent')}</label>
-                                <input type="number" step="1" min="0" max="100" className="form-input"
-                                    value={defaultMargin} onChange={e => setDefaultMargin(e.target.value)}
-                                    style={{ fontSize: 20, fontWeight: 700, textAlign: 'center' }} />
+                                <div className="qty-pill-lg">
+                                    <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                        onClick={() => setDefaultMargin(prev => {
+                                            const val = Number(prev) || 0;
+                                            return String(Math.max(0, val - 1));
+                                        })} disabled={(Number(defaultMargin) || 0) <= 0}>−</button>
+                                    <input
+                                        type="number"
+                                        className="qty-pill-input-lg"
+                                        value={defaultMargin}
+                                        onChange={e => setDefaultMargin(e.target.value)}
+                                    />
+                                    <button type="button" className="qty-pill-btn" style={{ fontSize: 20 }}
+                                        onClick={() => setDefaultMargin(prev => {
+                                            const val = Number(prev) || 0;
+                                            return String(Math.min(100, val + 1));
+                                        })}>+</button>
+                                </div>
                             </div>
                             <div style={{
                                 background: 'var(--bg-tertiary)', padding: 12, borderRadius: 8,

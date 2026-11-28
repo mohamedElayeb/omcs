@@ -14,10 +14,13 @@ export class AuthService {
     ) { }
 
     async login(dto: LoginDto) {
-        const user = await this.userRepo.findOne({
-            where: { email: dto.email, isActive: true },
-            relations: ['branch'],
-        });
+        const identifier = (dto.email || '').trim().toLowerCase();
+        const user = await this.userRepo
+            .createQueryBuilder('user')
+            .leftJoinAndSelect('user.branch', 'branch')
+            .where('user.isActive = true')
+            .andWhere('(LOWER(user.email) = :id OR LOWER(user.username) = :id)', { id: identifier })
+            .getOne();
         if (!user) throw new UnauthorizedException('Invalid credentials');
 
         const valid = await bcrypt.compare(dto.password, user.passwordHash);

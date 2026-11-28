@@ -1,0 +1,18 @@
+﻿import paramiko, os, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+c = paramiko.SSHClient()
+c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+c.connect('102.203.200.71', port=22, username='root', password=os.environ['VPS_PASS'], timeout=30)
+def run(cmd, t=60):
+    print('\n$', cmd[:120])
+    _, o, e = c.exec_command(cmd, timeout=t)
+    print(o.read().decode('utf-8', 'replace')[-2500:])
+    er = e.read().decode('utf-8', 'replace')
+    if er.strip(): print('ERR:', er[-500:])
+run("uptime; free -m | head -2; df -h / | tail -1")
+run("docker ps -a --format '{{.Names}}\t{{.Status}}'")
+run("docker stats --no-stream --format '{{.Name}} cpu={{.CPUPerc}} mem={{.MemUsage}}'")
+run("ps aux --sort=-%cpu | head -6 | cut -c1-150")
+run("ls -la /opt/omcs/frontend/src/app/finance/ /opt/omcs/frontend/src/app/products/")
+run("ls -la /opt/omcs | head -40")
+c.close()

@@ -24,3 +24,7 @@ export { StockReservation } from './stock-reservation.entity';
 // Phase 3 — POS + Inventory Operations
 export { StockLedger } from './stock-ledger.entity';
 export { ActivityLog } from './activity-log.entity';
+export { AuditSession } from './audit-session.entity';
+export { AuditItem } from './audit-item.entity';
+export { Expense } from './expense.entity';
+

@@ -1,6 +1,6 @@
 import {
     Entity, PrimaryGeneratedColumn, Column, CreateDateColumn,
-    UpdateDateColumn, ManyToOne, JoinColumn,
+    UpdateDateColumn, ManyToOne, JoinColumn, Index,
 } from 'typeorm';
 import { UserRole } from '../common/enums';
 import { Branch } from './branch.entity';
@@ -12,6 +12,10 @@ export class User {
 
     @Column({ unique: true, length: 100 })
     email: string;
+
+    @Column({ type: 'varchar', length: 50, nullable: true })
+    @Index('uq_users_username', { unique: true })
+    username: string | null;
 
     @Column({ name: 'password_hash', length: 255 })
     passwordHash: string;

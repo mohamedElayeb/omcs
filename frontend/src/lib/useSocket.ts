@@ -3,7 +3,11 @@ import { useEffect, useRef, useCallback } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuthStore } from './store';
 
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL || (typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname}:4000/ws` : 'http://localhost:4000/ws');
+const WS_URL = process.env.NEXT_PUBLIC_WS_URL || (typeof window !== 'undefined'
+    ? (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1'
+        ? `http://localhost:4000/ws`
+        : `${window.location.protocol}//${window.location.host}/ws`)
+    : 'http://localhost:4000/ws');
 
 type EventHandler = (data: any) => void;
 

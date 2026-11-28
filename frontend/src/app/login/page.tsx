@@ -28,7 +28,12 @@ export default function LoginPage() {
                 router.push('/dashboard');
             }
         } catch (err: any) {
-            setError(err.message || t('login.loginError'));
+            const rawMsg = err.message || '';
+            if (rawMsg === 'Invalid credentials' || rawMsg === 'Unauthorized' || rawMsg === 'بيانات الدخول غير صحيحة') {
+                setError(t('login.invalidCredentials'));
+            } else {
+                setError(rawMsg || t('login.loginError'));
+            }
         } finally {
             setLoading(false);
         }
@@ -61,7 +66,8 @@ export default function LoginPage() {
                         <div className="form-group">
                             <label className="form-label">{t('login.email')}</label>
                             <input
-                                type="email" className="form-input"
+                                type="text" className="form-input" autoComplete="username"
+                                autoCapitalize="none" spellCheck={false} dir="ltr"
                                 value={email} onChange={e => setEmail(e.target.value)}
                                 placeholder={t('login.emailPlaceholder')} required
                             />

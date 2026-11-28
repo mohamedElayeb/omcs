@@ -66,18 +66,10 @@ async function seed() {
     // ----- Branches -----
     const b1: any = await branchRepo.save(
       branchRepo.create({
-        name: 'السياحية',
-        nameEn: 'Al-Siyahiya',
+        name: 'المخزن الرئيسي',
+        nameEn: 'Main Warehouse',
         address: 'Tripoli, Libya',
         phone: '+218-91-0000001',
-      }),
-    );
-    const b2: any = await branchRepo.save(
-      branchRepo.create({
-        name: 'النوفليين',
-        nameEn: 'Al-Nawfaliyeen',
-        address: 'Tripoli, Libya',
-        phone: '+218-91-0000002',
       }),
     );
     console.log('✅ Branches created');
@@ -114,30 +106,11 @@ async function seed() {
         maxDiscountValue: 500,
       }),
       userRepo.create({
-        email: 'manager2@outletmaster.ly',
-        passwordHash: adminHash,
-        fullName: 'سالم العريبي',
-        role: UserRole.MANAGER,
-        branchId: b2.id,
-        overridePin: '5678',
-        maxDiscountPercent: 50,
-        maxDiscountValue: 500,
-      }),
-      userRepo.create({
         email: 'cashier1@outletmaster.ly',
         passwordHash: cashierHash,
         fullName: 'أحمد بن علي',
         role: UserRole.CASHIER,
         branchId: b1.id,
-        maxDiscountPercent: 10,
-        maxDiscountValue: 50,
-      }),
-      userRepo.create({
-        email: 'cashier2@outletmaster.ly',
-        passwordHash: cashierHash,
-        fullName: 'عمر الشريف',
-        role: UserRole.CASHIER,
-        branchId: b2.id,
         maxDiscountPercent: 10,
         maxDiscountValue: 50,
       }),
@@ -238,28 +211,26 @@ async function seed() {
           }),
         );
 
-        for (const branch of [b1, b2]) {
-          const qty = Math.floor(Math.random() * 30) + 5;
+        const qty = Math.floor(Math.random() * 30) + 5;
 
-          await invRepo.save(
-            invRepo.create({
-              variantId: variant.id,
-              branchId: branch.id,
-              quantity: qty,
-              lastRestocked: new Date(),
-            }),
-          );
+        await invRepo.save(
+          invRepo.create({
+            variantId: variant.id,
+            branchId: b1.id,
+            quantity: qty,
+            lastRestocked: new Date(),
+          }),
+        );
 
-          await movRepo.save(
-            movRepo.create({
-              variantId: variant.id,
-              branchId: branch.id,
-              action: StockMovementAction.RESTOCK,
-              quantityChange: qty,
-              quantityAfter: qty,
-            }),
-          );
-        }
+        await movRepo.save(
+          movRepo.create({
+            variantId: variant.id,
+            branchId: b1.id,
+            action: StockMovementAction.RESTOCK,
+            quantityChange: qty,
+            quantityAfter: qty,
+          }),
+        );
       }
     }
 

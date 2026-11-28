@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { useAuthStore } from '../../lib/store';
-import { productsApi, salesApi, authApi, inventoryApi, categoriesApi, closingsApi } from '../../lib/api';
+import { productsApi, salesApi, authApi, inventoryApi, categoriesApi, closingsApi, auditsApi } from '../../lib/api';
 import { useSocket } from '../../lib/useSocket';
 import { addToOutbox, generateIdempotencyKey } from '../../lib/outbox';
 import { useToast } from '../../components/Toast';
@@ -33,6 +34,7 @@ interface CartItem {
 }
 
 export default function POSPage() {
+    const router = useRouter();
     const { token, user, selectedBranchId, branches, setSelectedBranch } = useAuthStore();
     const { on } = useSocket();
     const toast = useToast();
@@ -42,7 +44,7 @@ export default function POSPage() {
     const [inventory, setInventory] = useState<any[]>([]);
     const [cart, setCart] = useState<CartItem[]>([]);
     const [search, setSearch] = useState('');
-    const [discountPercent, setDiscountPercent] = useState(0);
+    const [discountValue, setDiscountValue] = useState(0);
     const [loading, setLoading] = useState(false);
     const [showPinModal, setShowPinModal] = useState(false);
     const [pin, setPin] = useState('');
@@ -78,6 +80,10 @@ export default function POSPage() {
     const [closingData, setClosingData] = useState<any>(null);
     const [closingLoading, setClosingLoading] = useState(false);
     const [closedReport, setClosedReport] = useState<any>(null);
+
+    // Audit Lock State
+    const [isAuditLocked, setIsAuditLocked] = useState(false);
+    const [activeAuditSession, setActiveAuditSession] = useState<any>(null);
 
     const getLocalDateString = () => {
         const d = new Date();
@@ -188,6 +194,46 @@ export default function POSPage() {
         });
         return () => unsub();
     }, [on]);
+
+    // Check active audit session for POS Lock
+    useEffect(() => {
+        if (!token || !branchId) {
+            setIsAuditLocked(false);
+            setActiveAuditSession(null);
+            return;
+        }
+        auditsApi.getActive(token, branchId)
+            .then(session => {
+                if (session && session.status === 'ACTIVE') {
+                    setIsAuditLocked(true);
+                    setActiveAuditSession(session);
+                } else {
+                    setIsAuditLocked(false);
+                    setActiveAuditSession(null);
+                }
+            })
+            .catch(err => {
+                console.error('Error fetching active audit session:', err);
+                setIsAuditLocked(false);
+                setActiveAuditSession(null);
+            });
+    }, [token, branchId]);
+
+    // WebSocket audit lock updates
+    useEffect(() => {
+        const unsub = on('audit.status.changed', (data: any) => {
+            if (data.branchId === branchId) {
+                if (data.status === 'ACTIVE') {
+                    setIsAuditLocked(true);
+                    setActiveAuditSession({ id: data.sessionId, name: 'Active Audit' });
+                } else {
+                    setIsAuditLocked(false);
+                    setActiveAuditSession(null);
+                }
+            }
+        });
+        return () => unsub();
+    }, [on, branchId]);
 
     // Load JsBarcode dynamically for receipt modal barcode rendering
     useEffect(() => {
@@ -359,12 +405,12 @@ export default function POSPage() {
     // Totals
     const subtotal = cart.reduce((s, c) => s + (c.salePrice * c.quantity), 0);
     const itemDiscounts = cart.reduce((s, c) => s + c.discount, 0);
-    const saleDiscount = subtotal * (discountPercent / 100);
-    const total = subtotal - itemDiscounts - saleDiscount;
+    const saleDiscount = discountValue;
+    const total = Math.max(0, subtotal - itemDiscounts - saleDiscount);
 
-    const maxDiscountPercent = Number(user?.maxDiscountPercent || 10);
+    const maxSaleDiscount = 50;
     const maxDiscountValue = Number(user?.maxDiscountValue || 50);
-    const discountExceeded = discountPercent > maxDiscountPercent ||
+    const discountExceeded = saleDiscount > maxSaleDiscount ||
         cart.some(c => c.discount > maxDiscountValue);
 
     // Checkout
@@ -373,10 +419,12 @@ export default function POSPage() {
         if (!branchId) { toast.error('يجب اختيار فرع أولاً'); return; }
         if (discountExceeded && !managerOverrideBy) { setShowPinModal(true); return; }
 
+        const computedDiscountPercent = subtotal > 0 ? (saleDiscount / subtotal) * 100 : 0;
+
         const payload: any = {
             branchId,
             items: cart.map(c => ({ variantId: c.variantId, quantity: c.quantity, discount: c.discount })),
-            discountPercent,
+            discountPercent: computedDiscountPercent,
             idempotencyKey: generateIdempotencyKey(),
             managerOverrideBy: managerOverrideBy || undefined,
             paymentMethod,
@@ -405,7 +453,7 @@ export default function POSPage() {
         setLoading(true);
         // Save cart snapshot for receipt before clearing
         const cartSnapshot = [...cart];
-        const receiptDiscount = discountPercent;
+        const receiptDiscount = computedDiscountPercent;
         const receiptPayment = paymentMethod;
         try {
             if (isOnline) {
@@ -438,7 +486,7 @@ export default function POSPage() {
                     splitPaymentAmount: payload.splitPaymentAmount
                 });
             }
-            setCart([]); setDiscountPercent(0); setManagerOverrideBy(null);
+            setCart([]); setDiscountValue(0); setManagerOverrideBy(null);
             setPaymentMethod('CASH'); setSaleNotes('');
             setTransferRef(''); setTransferBank('');
             setCustomerName(''); setCustomerPhone(''); setDeliveryAddress(''); setDeliveryCity(''); setDeliveryCompany(''); setDeliveryFee(0);
@@ -539,6 +587,63 @@ export default function POSPage() {
 
     return (
         <div className="pos-layout">
+            {/* Audit Locked Overlay */}
+            {isAuditLocked && (
+                <div style={{
+                    position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+                    zIndex: 99999, background: 'rgba(15, 23, 42, 0.9)',
+                    backdropFilter: 'blur(12px)', display: 'flex',
+                    alignItems: 'center', justifyContent: 'center',
+                    padding: 24, direction: 'rtl',
+                }}>
+                    <div style={{
+                        background: 'var(--card-bg, #1e293b)',
+                        border: '1px solid var(--border-color, #334155)',
+                        borderRadius: 16, padding: 40, maxWidth: 500, width: '100%',
+                        textAlign: 'center', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.5)',
+                    }}>
+                        <div style={{ fontSize: 64, marginBottom: 20 }}>🔒</div>
+                        <h2 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-main, #f8fafc)', marginBottom: 16 }}>
+                            {t('audit.posBlockedTitle')}
+                        </h2>
+                        <p style={{ fontSize: 16, color: 'var(--text-muted, #94a3b8)', lineHeight: 1.6, marginBottom: 24 }}>
+                            {t('audit.posBlockedDesc')}
+                        </p>
+                        <div style={{
+                            display: 'flex', flexDirection: 'column', gap: 12,
+                            background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.2)',
+                            borderRadius: 8, padding: 16, marginBottom: 24, color: '#ef4444', fontSize: 14, fontWeight: 600
+                        }}>
+                            <div>📍 {t('common.branch') || 'الفرع'}: {user?.branch?.name || branches.find((b: any) => b.id === branchId)?.name || 'Branch'}</div>
+                            {activeAuditSession && (
+                                <div>📝 {t('audit.sessionName')}: {activeAuditSession.name}</div>
+                            )}
+                        </div>
+                        <div style={{ display: 'flex', gap: 12, width: '100%', marginTop: 8 }}>
+                            <button
+                                onClick={() => {
+                                    if (user?.role === 'CASHIER') {
+                                        router.push('/audits');
+                                    } else {
+                                        router.push('/dashboard');
+                                    }
+                                }}
+                                className="btn btn-primary"
+                                style={{ flex: 1, justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8 }}
+                            >
+                                🏠 {user?.role === 'CASHIER' ? (t('nav.audits') || 'الجرد والتسوية') : (t('nav.dashboard') || 'لوحة التحكم')}
+                            </button>
+                            <button
+                                onClick={() => window.location.reload()}
+                                className="btn btn-secondary"
+                                style={{ flex: 1, justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8 }}
+                            >
+                                🔄 {t('common.refresh')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
             {/* Barcode Scanner Indicator */}
             {scannerActive && (
                 <div style={{
@@ -863,9 +968,16 @@ export default function POSPage() {
                                     </div>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
-                                    <button className="btn btn-secondary btn-sm" onClick={() => updateQuantity(item.variantId, item.quantity - 1)}>−</button>
-                                    <span style={{ minWidth: 24, textAlign: 'center' }}>{item.quantity}</span>
-                                    <button className="btn btn-secondary btn-sm" onClick={() => updateQuantity(item.variantId, item.quantity + 1)}>+</button>
+                                    <div className="qty-pill">
+                                        <button type="button" className="qty-pill-btn" onClick={() => updateQuantity(item.variantId, item.quantity - 1)}>−</button>
+                                        <input
+                                            type="number"
+                                            className="qty-pill-input"
+                                            value={item.quantity}
+                                            onChange={e => updateQuantity(item.variantId, Math.max(1, Math.min(item.stock, parseInt(e.target.value) || 1)))}
+                                        />
+                                        <button type="button" className="qty-pill-btn" onClick={() => updateQuantity(item.variantId, item.quantity + 1)} disabled={item.quantity >= item.stock}>+</button>
+                                    </div>
                                     <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>@ {fmt(item.salePrice)}</span>
                                     <div style={{ marginInlineStart: 'auto', display: 'flex', alignItems: 'center', gap: 4 }}>
                                         <input type="number" min={0} step="0.5"
@@ -889,17 +1001,26 @@ export default function POSPage() {
                             <span>{t('pos.itemDiscounts')}</span><span>-{fmt(itemDiscounts)} {t('common.lyd')}</span>
                         </div>
                     )}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
                         <span style={{ fontSize: 13 }}>{t('pos.saleDiscount')}</span>
-                        <input type="number" min={0} max={100} step={1}
-                            value={discountPercent || ''} onChange={e => setDiscountPercent(Number(e.target.value) || 0)}
-                            style={{ width: 60, padding: '4px 8px', background: 'var(--bg-tertiary)', border: `1px solid ${discountExceeded ? 'var(--red)' : 'var(--border)'}`, borderRadius: 4, color: 'var(--text-primary)', fontSize: 13, textAlign: 'end' }}
-                        />
-                        {saleDiscount > 0 && <span style={{ fontSize: 12, color: 'var(--red)' }}>-{fmt(saleDiscount)}</span>}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            {saleDiscount > 0 && <span style={{ fontSize: 12, color: 'var(--red)' }}>-{fmt(saleDiscount)} {t('common.lyd')}</span>}
+                            <div className="qty-pill" style={{ border: `1px solid ${discountExceeded ? 'var(--red)' : 'var(--border)'}` }}>
+                                <button type="button" className="qty-pill-btn"
+                                    onClick={() => setDiscountValue(prev => Math.max(0, prev - 1))}
+                                    disabled={discountValue <= 0}>−</button>
+                                <input type="number" className="qty-pill-input"
+                                    value={discountValue || ''}
+                                    onChange={e => setDiscountValue(Math.max(0, Number(e.target.value) || 0))}
+                                />
+                                <button type="button" className="qty-pill-btn"
+                                    onClick={() => setDiscountValue(prev => prev + 1)}>+</button>
+                            </div>
+                        </div>
                     </div>
                     {discountExceeded && !managerOverrideBy && (
                         <div style={{ fontSize: 11, color: 'var(--red)', marginBottom: 8 }}>
-                            {t('pos.discountExceeded', { maxPercent: maxDiscountPercent, maxValue: fmt(maxDiscountValue) })}
+                            {t('pos.discountExceeded', { maxValue: fmt(maxSaleDiscount) })}
                         </div>
                     )}
                     {managerOverrideBy && (
@@ -1087,72 +1208,142 @@ export default function POSPage() {
                         </div>
 
                         {/* Variant grid */}
-                        <div style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))',
-                            gap: 8,
-                        }}>
-                            {(selectedProduct.variants || []).map((variant: any) => {
-                                const stock = getStock(variant.id);
-                                const inCart = cart.some(c => c.variantId === variant.id);
-                                const cartItem = cart.find(c => c.variantId === variant.id);
-                                return (
-                                    <button
-                                        key={variant.id}
-                                        onClick={() => addToCart(selectedProduct, variant)}
-                                        disabled={stock <= 0}
-                                        style={{
-                                            padding: '12px 10px',
-                                            borderRadius: 10,
-                                            border: inCart ? '2px solid var(--gold)' : '1px solid var(--border)',
-                                            background: inCart ? 'rgba(212, 175, 55, 0.1)' : 'var(--bg-secondary)',
-                                            cursor: stock <= 0 ? 'not-allowed' : 'pointer',
-                                            opacity: stock <= 0 ? 0.35 : 1,
-                                            textAlign: 'center',
-                                            transition: 'all 0.15s',
-                                            position: 'relative',
-                                        }}
-                                    >
-                                        {/* Size label */}
-                                        <div style={{
-                                            fontSize: 18, fontWeight: 700,
-                                            color: inCart ? 'var(--gold)' : 'var(--text-primary)',
-                                            marginBottom: 4,
-                                        }}>
-                                            {variant.size || variant.color || t('pos.default')}
-                                        </div>
-                                        {/* Price */}
-                                        <div style={{
-                                            fontSize: 13, fontWeight: 600,
-                                            color: 'var(--gold)',
-                                        }}>
-                                            {fmt(variant.salePrice)} {t('common.lyd')}
-                                        </div>
-                                        {/* Stock */}
-                                        <div style={{
-                                            fontSize: 11, marginTop: 4,
-                                            color: stock <= 5 ? 'var(--red)' : 'var(--text-muted)',
-                                            fontWeight: stock <= 5 ? 600 : 400,
-                                        }}>
-                                            {stock <= 0 ? t('pos.outOfStock') : t('pos.inStock', { count: stock })}
-                                        </div>
-                                        {/* In cart indicator */}
-                                        {inCart && cartItem && (
-                                            <div style={{
-                                                position: 'absolute', top: -6, right: -6,
-                                                background: 'var(--gold)', color: '#000',
-                                                borderRadius: '50%', width: 22, height: 22,
-                                                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                fontSize: 11, fontWeight: 700,
-                                                boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
-                                            }}>
-                                                {cartItem.quantity}
-                                            </div>
-                                        )}
-                                    </button>
-                                );
-                            })}
-                        </div>
+                        {(() => {
+                            // Sort: in-stock first, then by size
+                            const sorted = [...(selectedProduct.variants || [])].sort((a: any, b: any) => {
+                                const sA = getStock(a.id), sB = getStock(b.id);
+                                if (sA > 0 && sB <= 0) return -1;
+                                if (sA <= 0 && sB > 0) return 1;
+                                return Number(b.salePrice) - Number(a.salePrice);
+                            });
+                            return (
+                                <div style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
+                                    gap: 8,
+                                }}>
+                                    {sorted.map((variant: any) => {
+                                        const stock = getStock(variant.id);
+                                        const inCart = cart.some(c => c.variantId === variant.id);
+                                        const cartItem = cart.find(c => c.variantId === variant.id);
+                                        const currentPrice = Number(variant.salePrice);
+                                        // Use originalPrice from DB (the base/crossed-out price)
+                                        const origPrice = Number(variant.originalPrice || 0);
+                                        const isDiscounted = origPrice > 0 && origPrice > currentPrice;
+                                        const discountPct = isDiscounted ? Math.round((1 - currentPrice / origPrice) * 100) : 0;
+                                        // Hide auto-generated SKUs (format: digits_LETTERS or LETTERS_digits)
+                                        const skuRaw = variant.sku || '';
+                                        const isAutoSku = /^\d+_[A-Z0-9]+$/.test(skuRaw) || /^[A-Z]+_\d+$/.test(skuRaw);
+                                        const displaySku = isAutoSku ? '' : skuRaw;
+                                        return (
+                                            <button
+                                                key={variant.id}
+                                                onClick={() => addToCart(selectedProduct, variant)}
+                                                disabled={stock <= 0}
+                                                style={{
+                                                    padding: '14px 10px',
+                                                    borderRadius: 10,
+                                                    border: inCart
+                                                        ? '2px solid var(--gold)'
+                                                        : isDiscounted
+                                                            ? '1px solid rgba(34,197,94,0.4)'
+                                                            : '1px solid var(--border)',
+                                                    background: inCart
+                                                        ? 'rgba(212,175,55,0.1)'
+                                                        : isDiscounted
+                                                            ? 'rgba(34,197,94,0.06)'
+                                                            : 'var(--bg-secondary)',
+                                                    cursor: stock <= 0 ? 'not-allowed' : 'pointer',
+                                                    opacity: stock <= 0 ? 0.35 : 1,
+                                                    textAlign: 'center',
+                                                    transition: 'all 0.15s',
+                                                    position: 'relative',
+                                                    paddingTop: isDiscounted && stock > 0 ? 20 : 14,
+                                                }}
+                                            >
+                                                {/* Discount % badge */}
+                                                {isDiscounted && stock > 0 && (
+                                                    <div style={{
+                                                        position: 'absolute', top: -1, left: 0, right: 0,
+                                                        display: 'flex', justifyContent: 'center',
+                                                    }}>
+                                                        <span style={{
+                                                            background: '#22c55e', color: '#fff',
+                                                            fontSize: 9, fontWeight: 800,
+                                                            padding: '2px 7px', borderRadius: '0 0 8px 8px',
+                                                        }}>
+                                                            -{discountPct}%
+                                                        </span>
+                                                    </div>
+                                                )}
+
+                                                {/* Size */}
+                                                <div style={{
+                                                    fontSize: 18, fontWeight: 700,
+                                                    color: inCart ? 'var(--gold)' : 'var(--text-primary)',
+                                                    marginBottom: 1,
+                                                }}>
+                                                    {variant.size || variant.color || t('pos.default')}
+                                                </div>
+
+                                                {/* SKU — only show if it's a real (non-generated) SKU */}
+                                                {displaySku ? (
+                                                    <div style={{
+                                                        fontSize: 10, color: 'var(--text-muted)',
+                                                        marginBottom: 3, fontFamily: 'monospace',
+                                                    }}>
+                                                        {displaySku}
+                                                    </div>
+                                                ) : <div style={{ marginBottom: 3, height: 14 }} />}
+
+                                                {/* Original price crossed out (from DB originalPrice) */}
+                                                {isDiscounted && (
+                                                    <div style={{
+                                                        fontSize: 11, color: 'var(--text-muted)',
+                                                        textDecoration: 'line-through', marginBottom: 1,
+                                                    }}>
+                                                        {fmt(origPrice)} {t('common.lyd')}
+                                                    </div>
+                                                )}
+
+                                                {/* Current price */}
+                                                <div style={{
+                                                    fontSize: isDiscounted ? 15 : 13,
+                                                    fontWeight: 700,
+                                                    color: inCart ? 'var(--gold)' : isDiscounted ? '#22c55e' : 'var(--gold)',
+                                                }}>
+                                                    {fmt(currentPrice)} {t('common.lyd')}
+                                                </div>
+
+                                                {/* Stock */}
+                                                <div style={{
+                                                    fontSize: 11, marginTop: 3,
+                                                    color: stock <= 5 ? 'var(--red)' : 'var(--text-muted)',
+                                                    fontWeight: stock <= 5 ? 600 : 400,
+                                                }}>
+                                                    {stock <= 0 ? t('pos.outOfStock') : t('pos.inStock', { count: stock })}
+                                                </div>
+
+                                                {/* Cart qty badge */}
+                                                {inCart && cartItem && (
+                                                    <div style={{
+                                                        position: 'absolute', top: -6, right: -6,
+                                                        background: 'var(--gold)', color: '#000',
+                                                        borderRadius: '50%', width: 22, height: 22,
+                                                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                        fontSize: 11, fontWeight: 700,
+                                                        boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
+                                                    }}>
+                                                        {cartItem.quantity}
+                                                    </div>
+                                                )}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            );
+                        })()}
+
 
                         <button className="btn btn-secondary" style={{
                             width: '100%', justifyContent: 'center', marginTop: 16,

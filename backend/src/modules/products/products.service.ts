@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, DataSource } from 'typeorm';
+import { Repository, DataSource, IsNull } from 'typeorm';
 import { Product, ProductVariant, Category, PriceHistory, Inventory, User } from '../../entities';
 import { ProductImage } from '../../entities/product-image.entity';
 import { EventsGateway } from '../events/events.gateway';
@@ -81,29 +81,45 @@ export class ProductsService {
     }
 
     async create(data: {
-        name: string; nameAr?: string; brand?: string; categoryId?: string; imageUrl?: string;
+        name: string; nameAr?: string; brand?: string; supplierCode?: string; categoryId?: string; imageUrl?: string;
         variants?: Partial<ProductVariant>[];
         initialStock?: { branchId: string; quantities?: Record<string, number> };
     }, userId?: string) {
         const product = this.productRepo.create({
-            name: data.name, nameAr: data.nameAr, brand: data.brand,
+            name: data.name, nameAr: data.nameAr, brand: data.brand, supplierCode: data.supplierCode,
             categoryId: data.categoryId, imageUrl: data.imageUrl,
         });
         const saved = await this.productRepo.save(product);
 
         if (data.variants?.length) {
-            // Pre-generate numeric SKUs for variants that need them
-            const needSkuCount = data.variants.filter(v => !v.sku || !v.sku.trim()).length;
+            // Check for duplicate sizes/colors within the incoming variants
+            const seenCombos = new Set<string>();
+            const uniqueVariants: Partial<ProductVariant>[] = [];
+            for (const v of data.variants) {
+                const comboKey = `${(v.size || '').trim().toLowerCase()}__${(v.color || '').trim().toLowerCase()}`;
+                if (!seenCombos.has(comboKey)) {
+                    seenCombos.add(comboKey);
+                    uniqueVariants.push(v);
+                } else {
+                    console.log(`Skipping duplicate incoming variant size=${v.size} color=${v.color}`);
+                }
+            }
+
+            // Pre-generate numeric SKUs for variants that need them (not numeric or empty)
+            const needSkuCount = uniqueVariants.filter(v => !v.sku || !v.sku.trim() || !/^[0-9]+$/.test(v.sku.trim())).length;
             const autoSkus = needSkuCount > 0 ? await this.getNextSkus(needSkuCount) : [];
             let autoSkuIdx = 0;
 
-            for (const v of data.variants) {
+            for (const v of uniqueVariants) {
                 const cp = Number(v.costPrice || 0);
                 const sp = roundUp5(Number(v.salePrice || 0));
                 const margin = sp && cp ? ((sp - cp) / sp) * 100 : null;
 
-                // Auto-assign numeric SKU if not provided
-                const sku = (v.sku && v.sku.trim()) ? v.sku.trim() : autoSkus[autoSkuIdx++];
+                // Auto-assign numeric SKU if not provided or if not purely numeric
+                let sku = (v.sku && v.sku.trim()) ? v.sku.trim() : '';
+                if (!sku || !/^[0-9]+$/.test(sku)) {
+                    sku = autoSkus[autoSkuIdx++];
+                }
 
                 const variant = await this.variantRepo.save(this.variantRepo.create({
                     ...v,
@@ -166,11 +182,40 @@ export class ProductsService {
     // ── Variants ──
     async addVariant(productId: string, data: Partial<ProductVariant>) {
         await this.findOne(productId);
+
+        // Normalize size and color
+        const sizeNormalized = data.size ? data.size.trim().toLowerCase() : '';
+        const colorNormalized = data.color ? data.color.trim().toLowerCase() : '';
+
+        // Prevent duplicate variants (same size and color)
+        const existing = await this.variantRepo.findOne({
+            where: {
+                productId,
+                size: sizeNormalized || IsNull(),
+                color: colorNormalized || IsNull(),
+                isActive: true,
+            }
+        });
+        if (existing) {
+            throw new BadRequestException(`Variant with size "${data.size || ''}" and color "${data.color || ''}" already exists for this product`);
+        }
+
+        // Auto-generate numeric SKU if not provided or not numeric (e.g. contains '-NEW')
+        let sku = data.sku ? data.sku.trim() : '';
+        if (!sku || sku.includes('-NEW') || !/^[0-9]+$/.test(sku)) {
+            const autoSkus = await this.getNextSkus(1);
+            sku = autoSkus[0];
+        }
+
         const margin = data.salePrice && data.costPrice
             ? ((Number(data.salePrice) - Number(data.costPrice)) / Number(data.salePrice)) * 100
             : null;
+        
         const result = await this.variantRepo.save(this.variantRepo.create({
-            ...data, productId, profitMargin: margin ?? undefined,
+            ...data,
+            sku,
+            productId,
+            profitMargin: margin ?? undefined,
         }));
         this.events.emitProductChanged({ productId, action: 'updated' });
         return result;
@@ -179,6 +224,24 @@ export class ProductsService {
     async updateVariant(variantId: string, data: Partial<ProductVariant>, changedBy: string, reason?: string) {
         const variant = await this.variantRepo.findOne({ where: { id: variantId } });
         if (!variant) throw new NotFoundException('Variant not found');
+
+        // Check if size or color changes would create a duplicate
+        if (data.size !== undefined || data.color !== undefined) {
+            const newSize = data.size !== undefined ? data.size.trim().toLowerCase() : (variant.size ? variant.size.toLowerCase() : '');
+            const newColor = data.color !== undefined ? data.color.trim().toLowerCase() : (variant.color ? variant.color.toLowerCase() : '');
+            
+            const existing = await this.variantRepo.findOne({
+                where: {
+                    productId: variant.productId,
+                    size: newSize || IsNull(),
+                    color: newColor || IsNull(),
+                    isActive: true,
+                }
+            });
+            if (existing && existing.id !== variantId) {
+                throw new BadRequestException(`Another variant with size "${data.size || variant.size}" and color "${data.color || variant.color}" already exists`);
+            }
+        }
 
         // Log price change if price is being updated
         const priceChanged = (data.salePrice && roundUp5(Number(data.salePrice)) !== Number(variant.salePrice))
@@ -240,36 +303,69 @@ export class ProductsService {
 
     // ── Bulk Price Update ──
     async bulkPriceUpdate(
-        percentChange: number,
         userId: string,
-        filters?: { categoryId?: string; brand?: string },
-        reason?: string,
+        opts: {
+            percentChange?: number;    // e.g. -20 = 20% discount
+            fixedSalePrice?: number;   // set exact price in LYD
+            resetDiscount?: boolean;   // restore to max price in product
+            categoryId?: string;
+            brand?: string;
+            productIds?: string[];     // restrict to specific products
+            reason?: string;
+        },
     ) {
         const qb = this.variantRepo.createQueryBuilder('v')
             .leftJoinAndSelect('v.product', 'p');
-        if (filters?.categoryId) qb.andWhere('p.categoryId = :cid', { cid: filters.categoryId });
-        if (filters?.brand) qb.andWhere('p.brand ILIKE :b', { b: `%${filters.brand}%` });
+        if (opts.categoryId) qb.andWhere('p.categoryId = :cid', { cid: opts.categoryId });
+        if (opts.brand) qb.andWhere('p.brand ILIKE :b', { b: `%${opts.brand}%` });
+        if (opts.productIds?.length) qb.andWhere('p.id IN (:...pids)', { pids: opts.productIds });
 
         const variants = await qb.getMany();
-        const multiplier = 1 + (percentChange / 100);
         let updated = 0;
+
+        // If resetDiscount: find max salePrice per product and restore all variants to it
+        const productMaxPriceMap = new Map<string, number>();
+        if (opts.resetDiscount) {
+            for (const v of variants) {
+                const pid = (v as any).product?.id || v.productId;
+                const cur = productMaxPriceMap.get(pid) || 0;
+                if (Number(v.salePrice) > cur) productMaxPriceMap.set(pid, Number(v.salePrice));
+            }
+        }
 
         for (const v of variants) {
             const oldSalePrice = Number(v.salePrice);
-            const newSalePrice = roundUp5(oldSalePrice * multiplier);
+            let newSalePrice: number;
+
+            if (opts.fixedSalePrice && opts.fixedSalePrice > 0) {
+                newSalePrice = roundUp5(opts.fixedSalePrice);
+            } else if (opts.resetDiscount) {
+                const pid = (v as any).product?.id || v.productId;
+                newSalePrice = productMaxPriceMap.get(pid) || oldSalePrice;
+            } else if (opts.percentChange !== undefined) {
+                const multiplier = 1 + (opts.percentChange / 100);
+                newSalePrice = roundUp5(oldSalePrice * multiplier);
+            } else {
+                continue;
+            }
+
+            if (newSalePrice === oldSalePrice) continue;
 
             await this.priceHistoryRepo.save(this.priceHistoryRepo.create({
                 variantId: v.id,
                 oldCostPrice: v.costPrice,
-                newCostPrice: v.costPrice, // Cost never changes with bulk update
+                newCostPrice: v.costPrice,
                 oldSalePrice,
                 newSalePrice,
                 changedBy: userId,
-                reason: reason || `Bulk ${percentChange > 0 ? '+' : ''}${percentChange}% adjustment`,
+                reason: opts.reason ||
+                    (opts.fixedSalePrice ? `Set fixed price ${newSalePrice} LYD` :
+                    opts.resetDiscount ? 'Reset discount (restore max price)' :
+                    `Bulk ${(opts.percentChange || 0) > 0 ? '+' : ''}${opts.percentChange}% adjustment`),
             }));
 
             const cp = Number(v.costPrice);
-            const margin = ((newSalePrice - cp) / newSalePrice) * 100;
+            const margin = newSalePrice > 0 ? ((newSalePrice - cp) / newSalePrice) * 100 : 0;
             await this.variantRepo.update(v.id, {
                 salePrice: newSalePrice,
                 profitMargin: Math.round(margin * 100) / 100,
@@ -277,7 +373,7 @@ export class ProductsService {
             updated++;
         }
 
-        return { updated, percentChange };
+        return { updated, opts };
     }
 
     // ── Price History ──

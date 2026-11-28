@@ -1,0 +1,16 @@
+import paramiko, os, sys
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+c = paramiko.SSHClient()
+c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+c.connect('102.203.200.71', port=22, username='root', password=os.environ['VPS_PASS'], timeout=30)
+def run(cmd, t=60):
+    print('\n$', cmd[:120])
+    _, o, e = c.exec_command(cmd, timeout=t)
+    print(o.read().decode('utf-8', 'replace')[-1800:])
+run("uptime; free -m | head -3; df -h / | tail -1")
+run("docker ps --format '{{.Names}}\t{{.Status}}'")
+run("docker logs --since 6h omcs-backend 2>&1 | grep -iE 'error|exception|timeout' | tail -8 | cut -c1-200")
+run("docker logs --since 6h omcs-nginx 2>&1 | grep -cE ' 50[0-9] '")
+run("ls -la /opt/omcs/backups /var/backups 2>/dev/null | head; crontab -l 2>/dev/null | head -5")
+run("curl -s -m 10 -o /dev/null -w 'login-page %{http_code} %{time_total}s\\n' https://admin.omcs.com.ly/login")
+c.close()
